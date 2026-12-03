@@ -51,3 +51,29 @@ All statistics (outlier fences, medians, mode) are learned from the training set
 | Pune | 30.02 |
 
 NumPy check: maximum difference from pandas was 0.00e+00 (percentages) and 1.07e-13 (matrix).
+
+## Exploratory analysis (training set only)
+
+### Skewness before and after a log transform
+
+| variable | skew_before_log | skew_after_log |
+|---|---|---|
+| delivery_time_min | 0.717 | -0.073 |
+| order_value_inr | 10.576 | 0.674 |
+
+### Three features most correlated with delivery_time_min
+
+| feature | correlation |
+|---|---|
+| distance_km | 0.782 |
+| prep_time_min | 0.37 |
+| rider_load | 0.191 |
+
+### Data-quality table
+
+| dimension | defect_found | rows_affected | fixed_by |
+|---|---|---|---|
+| accuracy | impossible values: items=0 (25 rows), distance_km<0 (15 rows) | 40 | cleaning step 4 (remove impossible rows) |
+| completeness | missing numeric values (1200 cells) and text 'NA' in weather (240 rows) | 240 | step 2 (text NA to missing) and train-only median/mode imputation |
+| consistency | dd/mm/YYYY dates (2400 rows), dirty city text (1438 rows), values stored as text (1200 rows), duplicate rows (400) | 5438 | steps 1, 2 and 3 (duplicates, city text, types and dates) |
+| timeliness | timestamps outside 1 Jan to 30 Apr 2026 or in the future | 0 | none needed: none found (0 rows is a valid result) |

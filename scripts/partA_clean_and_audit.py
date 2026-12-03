@@ -139,3 +139,74 @@ with open("reports/partA_data_audit.md", "a", encoding="utf-8") as f:
     f.write(to_markdown(tab_b.round(3)) + "\n\n")
     f.write(f"NumPy check: maximum difference from pandas was {diff_pct:.2e} (percentages) "
             f"and {diff_matrix:.2e} (matrix).\n")
+
+    from scipy.stats import skew
+
+# ================= task 7: exploratory analysis (training set only) =================
+eda = pd.read_csv("data/train_imputed.csv")
+
+sk_delivery = skew(eda["delivery_time_min"])
+sk_value = skew(eda["order_value_inr"])
+sk_value_log = skew(np.log1p(eda["order_value_inr"]))
+sk_delivery_log = skew(np.log1p(eda["delivery_time_min"]))
+
+skew_table = pd.DataFrame({
+    "variable": ["delivery_time_min", "order_value_inr"],
+    "skew_before_log": [round(sk_delivery, 3), round(sk_value, 3)],
+    "skew_after_log": [round(sk_delivery_log, 3), round(sk_value_log, 3)],
+})
+print(skew_table)
+
+# the three features most correlated with delivery_time_min (absolute value)
+numeric = eda.select_dtypes(include="number").drop(columns=["order_id", "customer_id"])
+corr = numeric.corr()["delivery_time_min"].drop("delivery_time_min")
+top3 = corr.reindex(corr.abs().sort_values(ascending=False).index).head(3)
+top3_table = pd.DataFrame({"feature": top3.index, "correlation": top3.round(3).values})
+print(top3_table)
+
+# ---- data-quality table: counts computed from the RAW file ----
+raw_dq = pd.read_csv("data/orders.csv", keep_default_na=False, na_values=[""])
+raw_nodup = raw_dq.drop_duplicates(keep="first")
+
+n_items0 = int((raw_nodup["items"] == 0).sum())
+n_dist_neg = int((raw_nodup["distance_km"] < 0).sum())
+n_impossible = int(((raw_nodup["items"] == 0) | (raw_nodup["distance_km"] < 0)).sum())
+n_na_text = int((raw_nodup["weather"] == "NA").sum())
+n_missing = int(raw_nodup[["distance_km", "prep_time_min", "rider_load"]].isna().sum().sum())
+n_dates_dmy = int(raw_nodup["order_ts"].astype(str).str.contains("/", regex=False).sum())
+n_city_dirty = int((~raw_nodup["city"].isin(
+    ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune"])).sum())
+n_value_text = int(raw_nodup["order_value_inr"].astype(str).str.startswith("INR").sum())
+n_dups = len(raw_dq) - len(raw_nodup)
+
+outside_window = int(((clean["order_ts"] < pd.Timestamp("2026-01-01 00:00")) |
+                      (clean["order_ts"] > pd.Timestamp("2026-04-30 23:59"))).sum())
+
+dq_table = pd.DataFrame({
+    "dimension": ["accuracy", "completeness", "consistency", "timeliness"],
+    "defect_found": [
+        f"impossible values: items=0 ({n_items0} rows), distance_km<0 ({n_dist_neg} rows)",
+        f"missing numeric values ({n_missing} cells) and text 'NA' in weather ({n_na_text} rows)",
+        f"dd/mm/YYYY dates ({n_dates_dmy} rows), dirty city text ({n_city_dirty} rows), "
+        f"values stored as text ({n_value_text} rows), duplicate rows ({n_dups})",
+        "timestamps outside 1 Jan to 30 Apr 2026 or in the future",
+    ],
+    "rows_affected": [n_impossible, n_na_text, n_dates_dmy + n_city_dirty + n_value_text + n_dups,
+                      outside_window],
+    "fixed_by": [
+        "cleaning step 4 (remove impossible rows)",
+        "step 2 (text NA to missing) and train-only median/mode imputation",
+        "steps 1, 2 and 3 (duplicates, city text, types and dates)",
+        "none needed: none found (0 rows is a valid result)",
+    ],
+})
+print(dq_table)
+
+with open("reports/partA_data_audit.md", "a", encoding="utf-8") as f:
+    f.write("\n## Exploratory analysis (training set only)\n\n")
+    f.write("### Skewness before and after a log transform\n\n")
+    f.write(to_markdown(skew_table) + "\n\n")
+    f.write("### Three features most correlated with delivery_time_min\n\n")
+    f.write(to_markdown(top3_table) + "\n\n")
+    f.write("### Data-quality table\n\n")
+    f.write(to_markdown(dq_table) + "\n")
