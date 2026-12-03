@@ -32,3 +32,10 @@ All data is synthetic, produced by `data/generate_data.py`. No real Zomato data 
 - `help_center.json`: 18 policy documents for the support assistant.
 - `golden_set.json`: 16 test questions with their correct document.
 - `anomaly_truth.csv`: ids of the injected abnormal orders (answer key for Part C).
+
+## How to run Part A
+
+```
+python scripts/partA_clean_and_audit.py
+
+```
