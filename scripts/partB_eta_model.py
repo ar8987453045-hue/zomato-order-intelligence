@@ -18,6 +18,9 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import r2_score
 from xgboost import XGBRegressor
 
+from sklearn.inspection import permutation_importance
+from sklearn.model_selection import GridSearchCV, RandomizedSearchCV
+
 
 os.makedirs("reports", exist_ok=True)
 
@@ -128,3 +131,73 @@ xgb = XGBRegressor(n_estimators=1000, learning_rate=0.05, max_depth=5,
 xgb.fit(X_sub, y_sub, eval_set=[(X_val, y_val)], verbose=False)
 print("XGB best iteration:", xgb.best_iteration)
 print("XGB validation RMSE:", round(rmse(y_val, xgb.predict(X_val)), 3))
+
+# ---- task 5 (part 2): feature importances (random forest) ----
+tree_names = design_tree.named_steps["prep"].get_feature_names_out()
+
+imp_impurity = pd.Series(rf.feature_importances_, index=tree_names)
+top5_impurity = imp_impurity.sort_values(ascending=False).head(5)
+print("\nTop 5 features (RF impurity importance):")
+print(top5_impurity.round(4))
+
+perm = permutation_importance(
+    rf, X_val, y_val,
+    n_repeats=10,
+    random_state=42,
+    scoring="neg_root_mean_squared_error",
+    n_jobs=-1,
+)
+imp_perm = pd.Series(perm.importances_mean, index=tree_names)
+top5_perm = imp_perm.sort_values(ascending=False).head(5)
+print("\nTop 5 features (RF permutation importance on validation set):")
+print(top5_perm.round(4))
+
+# ---- task 5 (part 2): hyperparameter tuning (no early stopping inside CV) ----
+# 1) Exhaustive grid search on Random Forest (2 x 3 x 2 = 12 configs)
+rf_pipe = Pipeline([
+    ("features", FunctionTransformer(build_features, kw_args={"freq_counts": freq_counts})),
+    ("prep", make_preprocessor(drop_first=False)),
+    ("model", RandomForestRegressor(random_state=42, n_jobs=1)),
+])
+rf_grid_params = {
+    "model__n_estimators": [150, 300],
+    "model__max_depth": [10, 15, None],
+    "model__min_samples_leaf": [5, 10],
+}
+rf_search = GridSearchCV(
+    rf_pipe,
+    param_grid=rf_grid_params,
+    cv=cv,
+    scoring="neg_root_mean_squared_error",
+    n_jobs=-1,
+)
+rf_search.fit(train, y_train)
+print("\nBest RF params (GridSearchCV):", rf_search.best_params_)
+print("Best RF CV RMSE:", round(float(-rf_search.best_score_), 3))
+
+# 2) Randomised search on XGBoost (20 configs, no early_stopping_rounds in CV)
+xgb_pipe = Pipeline([
+    ("features", FunctionTransformer(build_features, kw_args={"freq_counts": freq_counts})),
+    ("prep", make_preprocessor(drop_first=False)),
+    ("model", XGBRegressor(random_state=42, n_jobs=1)),
+])
+xgb_dist = {
+    "model__n_estimators": [100, 150, 200, 300],
+    "model__max_depth": [3, 4, 5, 6, 7],
+    "model__learning_rate": [0.03, 0.05, 0.08, 0.1, 0.15],
+    "model__subsample": [0.7, 0.8, 0.9, 1.0],
+    "model__colsample_bytree": [0.7, 0.8, 0.9, 1.0],
+    "model__min_child_weight": [1, 3, 5, 10],
+}
+xgb_search = RandomizedSearchCV(
+    xgb_pipe,
+    param_distributions=xgb_dist,
+    n_iter=20,
+    cv=cv,
+    scoring="neg_root_mean_squared_error",
+    random_state=42,
+    n_jobs=-1,
+)
+xgb_search.fit(train, y_train)
+print("\nBest XGB params (RandomizedSearchCV):", xgb_search.best_params_)
+print("Best XGB CV RMSE:", round(float(-xgb_search.best_score_), 3))
