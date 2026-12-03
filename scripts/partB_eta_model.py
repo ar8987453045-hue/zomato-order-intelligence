@@ -8,6 +8,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 from src.features import build_features, make_preprocessor
 
+from sklearn.linear_model import LinearRegression
+from sklearn.neighbors import KNeighborsRegressor
+from sklearn.model_selection import KFold, cross_val_score
+
 os.makedirs("reports", exist_ok=True)
 
 # ---- load the Part A split (the files with missing values, NOT the imputed ones;
@@ -42,3 +46,32 @@ print("Design matrix shape:", X.shape)
 print("Columns + intercept:", X.shape[1] + 1, "| matrix rank:", rank)
 assert rank == X.shape[1] + 1, "design matrix is rank-deficient"
 print("Test matrix shape:", X_test.shape)
+
+# ---- task 3: linear regression and kNN ----
+y_train = train[TARGET].to_numpy()
+y_test = test[TARGET].to_numpy()
+
+def rmse(a, b):
+    return float(np.sqrt(np.mean((a - b) ** 2)))
+
+# linear regression on the design matrix
+lin = LinearRegression().fit(X, y_train)
+
+# names of the columns after preprocessing
+feature_names = design.named_steps["prep"].get_feature_names_out()
+coefs = pd.Series(lin.coef_, index=feature_names)
+top3 = coefs.reindex(coefs.abs().sort_values(ascending=False).index).head(3)
+print("Three largest linear coefficients:")
+print(top3.round(3))
+
+# kNN: choose k by 5-fold cross-validation on the TRAINING set only
+cv = KFold(n_splits=5, shuffle=True, random_state=42)
+k_rows = []
+for k in range(3, 32, 2):
+    scores = cross_val_score(KNeighborsRegressor(n_neighbors=k), X, y_train,
+                             cv=cv, scoring="neg_root_mean_squared_error")
+    k_rows.append({"k": k, "cv_rmse": round(float(-scores.mean()), 3)})
+k_table = pd.DataFrame(k_rows)
+print(k_table)
+best_k = int(k_table.loc[k_table["cv_rmse"].idxmin(), "k"])
+print("Best k:", best_k)
