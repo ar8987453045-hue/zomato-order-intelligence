@@ -118,5 +118,5 @@ n = 9568, mean = 53.92, s = 14.56, 95% CI = (53.62, 54.21) minutes.
 
 Interpretation: if we repeated the sampling many times, about 95 percent of intervals built this way would contain the true mean delivery time. It does not mean 95 percent of orders fall inside the interval.
 
-- Type I error (test 8.iv context): wrongly concluding the true mean differs from the estimate when it does not (a false alarm).
-- Type II error: failing to detect a real difference (a missed effect).
+- Type I error (test 1, clear vs rain): concluding that rain changes delivery time when it really does not (a false alarm).
+- Type II error (test 1, clear vs rain): failing to detect a real effect of rain on delivery time (a missed effect).

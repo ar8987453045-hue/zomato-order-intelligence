@@ -307,6 +307,7 @@ with open("reports/partA_data_audit.md", "a", encoding="utf-8") as f:
     f.write("Interpretation: if we repeated the sampling many times, about 95 percent of intervals built "
             "this way would contain the true mean delivery time. It does not mean 95 percent of orders fall "
             "inside the interval.\n\n")
-    f.write("- Type I error (test 8.iv context): wrongly concluding the true mean differs from the "
-            "estimate when it does not (a false alarm).\n")
-    f.write("- Type II error: failing to detect a real difference (a missed effect).\n")
+    f.write("- Type I error (test 1, clear vs rain): concluding that rain changes delivery time "
+            "when it really does not (a false alarm).\n")
+    f.write("- Type II error (test 1, clear vs rain): failing to detect a real effect of rain "
+            "on delivery time (a missed effect).\n")
