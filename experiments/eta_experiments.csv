@@ -1,0 +1,10 @@
+step,model,split,rmse_min,notes
+1_baseline,DummyRegressor(mean),5-fold CV,14.555,train_mean=53.92
+2_linear,LinearRegression,5-fold CV,4.782,"drop=first, rank=33"
+3_knn,KNeighborsRegressor(k=17),5-fold CV,6.983,odd k in 3..31
+4_ridge,Ridge(alpha=1.0),5-fold CV,4.782,L2 penalty
+4_lasso,Lasso(alpha=0.01),5-fold CV,4.779,zeroed=8 features
+4_elasticnet,"ElasticNet(alpha=0.0032, l1=0.8)",5-fold CV,4.781,L1+L2 mix
+5_rf_tuned,RandomForestRegressor(tuned),5-fold CV,5.29,"{'model__max_depth': 15, 'model__min_samples_leaf': 5, 'model__n_estimators': 150}"
+5_xgb_tuned,XGBRegressor(tuned),5-fold CV,4.936,"{'model__subsample': 1.0, 'model__n_estimators': 150, 'model__min_child_weight': 5, 'model__max_depth': 3, 'model__learning_rate': 0.15, 'model__colsample_bytree': 0.8}"
+6_final_champion,Lasso(alpha=0.01),locked test set (2392 rows),4.91,66.71% below baseline (14.750 -> 4.910)

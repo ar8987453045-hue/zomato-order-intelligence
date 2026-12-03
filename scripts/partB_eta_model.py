@@ -21,6 +21,9 @@ from xgboost import XGBRegressor
 from sklearn.inspection import permutation_importance
 from sklearn.model_selection import GridSearchCV, RandomizedSearchCV
 
+from sklearn.dummy import DummyRegressor
+from sklearn.linear_model import Ridge, Lasso, ElasticNet
+
 
 os.makedirs("reports", exist_ok=True)
 
@@ -201,3 +204,73 @@ xgb_search = RandomizedSearchCV(
 xgb_search.fit(train, y_train)
 print("\nBest XGB params (RandomizedSearchCV):", xgb_search.best_params_)
 print("Best XGB CV RMSE:", round(float(-xgb_search.best_score_), 3))
+
+# ---- task 6: leak-free experiment log + true champion selection ----
+os.makedirs("experiments", exist_ok=True)
+
+def linear_pipe(model):
+    return Pipeline([
+        ("features", FunctionTransformer(build_features, kw_args={"freq_counts": freq_counts})),
+        ("prep", make_preprocessor(drop_first=True)),
+        ("model", model),
+    ])
+
+def cv_rmse(estimator, X_in, y_in):
+    scores = cross_val_score(estimator, X_in, y_in, cv=cv,
+                             scoring="neg_root_mean_squared_error", n_jobs=-1)
+    return round(float(-scores.mean()), 3)
+
+candidates = [
+    ("1_baseline", "DummyRegressor(mean)", linear_pipe(DummyRegressor(strategy="mean")),
+     f"train_mean={train_mean:.2f}"),
+    ("2_linear", "LinearRegression", linear_pipe(LinearRegression()),
+     "drop=first, rank=33"),
+    ("3_knn", f"KNeighborsRegressor(k={best_k})", linear_pipe(KNeighborsRegressor(n_neighbors=best_k)),
+     "odd k in 3..31"),
+    ("4_ridge", f"Ridge(alpha={ridge.alpha_})", linear_pipe(Ridge(alpha=ridge.alpha_)),
+     "L2 penalty"),
+    ("4_lasso", f"Lasso(alpha={lasso.alpha_})", linear_pipe(Lasso(alpha=lasso.alpha_, max_iter=20000)),
+     f"zeroed={len(zeroed)} features"),
+    ("4_elasticnet", f"ElasticNet(alpha={round(float(enet.alpha_), 4)}, l1={enet.l1_ratio_})",
+     linear_pipe(ElasticNet(alpha=enet.alpha_, l1_ratio=enet.l1_ratio_, max_iter=20000)),
+     "L1+L2 mix"),
+]
+
+exp_rows = []
+cv_pool = []   # (cv_score, model_name, fitted_or_unfitted_pipe)
+
+for step, name, pipe, notes in candidates:
+    score = cv_rmse(pipe, train, y_train)
+    exp_rows.append({"step": step, "model": name, "split": "5-fold CV",
+                     "rmse_min": score, "notes": notes})
+    cv_pool.append((score, name, pipe))
+
+rf_cv = round(float(-rf_search.best_score_), 3)
+xgb_cv = round(float(-xgb_search.best_score_), 3)
+exp_rows.append({"step": "5_rf_tuned", "model": "RandomForestRegressor(tuned)", "split": "5-fold CV",
+                 "rmse_min": rf_cv, "notes": str(rf_search.best_params_)})
+exp_rows.append({"step": "5_xgb_tuned", "model": "XGBRegressor(tuned)", "split": "5-fold CV",
+                 "rmse_min": xgb_cv, "notes": str(xgb_search.best_params_)})
+cv_pool.append((rf_cv, "RandomForestRegressor(tuned)", rf_search.best_estimator_))
+cv_pool.append((xgb_cv, "XGBRegressor(tuned)", xgb_search.best_estimator_))
+
+# Pick the overall lowest 5-fold CV RMSE across all 8 models
+best_cv_score, champ_name, champ_pipe = min(cv_pool, key=lambda x: x[0])
+champ_pipe.fit(train, y_train)
+
+y_test_pred = champ_pipe.predict(test)
+final_test_rmse = round(rmse(y_test, y_test_pred), 3)
+reduction_pct = round(100.0 * (baseline_rmse - final_test_rmse) / baseline_rmse, 2)
+
+exp_rows.append({
+    "step": "6_final_champion",
+    "model": champ_name,
+    "split": "locked test set (2392 rows)",
+    "rmse_min": final_test_rmse,
+    "notes": f"{reduction_pct}% below baseline ({baseline_rmse:.3f} -> {final_test_rmse:.3f})",
+})
+
+exp_df = pd.DataFrame(exp_rows)
+exp_df.to_csv("experiments/eta_experiments.csv", index=False)
+print("\nExperiment log saved to experiments/eta_experiments.csv:")
+print(exp_df.to_string(index=False))
