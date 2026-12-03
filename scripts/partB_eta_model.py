@@ -11,8 +11,13 @@ from src.features import build_features, make_preprocessor
 from sklearn.linear_model import LinearRegression
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.model_selection import KFold, cross_val_score
-
 from sklearn.linear_model import RidgeCV, LassoCV, ElasticNetCV
+
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import r2_score
+from xgboost import XGBRegressor
+
 
 os.makedirs("reports", exist_ok=True)
 
@@ -93,3 +98,33 @@ lasso_coefs = pd.Series(lasso.coef_, index=feature_names)
 zeroed = lasso_coefs[lasso_coefs == 0].index.tolist()
 print("Lasso zeroed coefficients:", len(zeroed))
 print(zeroed)
+
+# ---- task 5: tree models on the full one-hot design ----
+design_tree = Pipeline([
+    ("features", FunctionTransformer(build_features, kw_args={"freq_counts": freq_counts})),
+    ("prep", make_preprocessor(drop_first=False)),
+])
+
+# one 80/20 validation split of the TRAINING set, reused everywhere
+tr_idx, val_idx = train_test_split(np.arange(len(train)), test_size=0.2, random_state=42)
+train_sub = train.iloc[tr_idx]
+val_sub = train.iloc[val_idx]
+y_sub = train_sub[TARGET].to_numpy()
+y_val = val_sub[TARGET].to_numpy()
+
+X_sub = design_tree.fit_transform(train_sub)   # fitted on the 80 percent only
+X_val = design_tree.transform(val_sub)
+
+# random forest with out-of-bag scoring
+rf = RandomForestRegressor(n_estimators=200, min_samples_leaf=10, oob_score=True,
+                           n_jobs=-1, random_state=42).fit(X_sub, y_sub)
+print("RF OOB R2:", round(rf.oob_score_, 4))
+print("RF validation R2:", round(r2_score(y_val, rf.predict(X_val)), 4))
+print("RF validation RMSE:", round(rmse(y_val, rf.predict(X_val)), 3))
+
+# XGBoost with early stopping on the validation split
+xgb = XGBRegressor(n_estimators=1000, learning_rate=0.05, max_depth=5,
+                   early_stopping_rounds=30, random_state=42, n_jobs=-1)
+xgb.fit(X_sub, y_sub, eval_set=[(X_val, y_val)], verbose=False)
+print("XGB best iteration:", xgb.best_iteration)
+print("XGB validation RMSE:", round(rmse(y_val, xgb.predict(X_val)), 3))
