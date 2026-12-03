@@ -15,7 +15,7 @@ clean, log = clean_orders(raw)
 
 def to_markdown(table):
     """Turn a DataFrame into a Markdown table string (no extra library)."""
-    cols = list(table.columns)
+    cols = [str(c) for c in table.columns]
     lines = ["| " + " | ".join(cols) + " |",
              "|" + "|".join(["---"] * len(cols)) + "|"]
     for _, row in table.iterrows():
@@ -210,3 +210,103 @@ with open("reports/partA_data_audit.md", "a", encoding="utf-8") as f:
     f.write(to_markdown(top3_table) + "\n\n")
     f.write("### Data-quality table\n\n")
     f.write(to_markdown(dq_table) + "\n")
+
+    from scipy import stats
+
+# ================= task 8: hypothesis tests (imputed training set only) =================
+ht = pd.read_csv("data/train_imputed.csv")
+ALPHA = 0.05
+results = []   # collects rows for the report
+
+
+def decide(p, reject_text, keep_text):
+    return reject_text if p < ALPHA else keep_text
+
+
+# ---- 8.i  clear vs rain: normality check, then t-test or Mann-Whitney ----
+clear = ht.loc[ht["weather"] == "clear", "delivery_time_min"].sample(500, random_state=42)
+rain = ht.loc[ht["weather"] == "rain", "delivery_time_min"].sample(500, random_state=42)
+p_clear = stats.shapiro(clear).pvalue
+p_rain = stats.shapiro(rain).pvalue
+both_normal = (p_clear >= ALPHA) and (p_rain >= ALPHA)
+if both_normal:
+    name = "Independent two-sample t-test"
+    stat, p = stats.ttest_ind(clear, rain)
+else:
+    name = "Mann-Whitney U test"
+    stat, p = stats.mannwhitneyu(clear, rain)
+print(f"Shapiro p (clear)={p_clear:.4g}, (rain)={p_rain:.4g} -> using {name}")
+results.append({
+    "test": f"8.i {name}: clear vs rain",
+    "H0": "mean delivery time is the same in clear and rain",
+    "H1": "mean delivery time differs between clear and rain",
+    "statistic": round(float(stat), 3), "p_value": f"{p:.3g}", "alpha": ALPHA,
+    "decision": decide(p, "Rain changes delivery time; show longer ETAs when it rains.",
+                       "No evidence rain changes delivery time; no weather adjustment needed."),
+})
+
+# ---- 8.ii  ANOVA (or Kruskal-Wallis) across the five cities ----
+groups = [g["delivery_time_min"].to_numpy() for _, g in ht.groupby("city")]
+# normality check on a 500-row sample per city
+city_norm_ok = all(stats.shapiro(g if len(g) <= 500 else np.random.default_rng(42).choice(g, 500, replace=False)).pvalue >= ALPHA
+                   for g in groups)
+if city_norm_ok:
+    name2 = "One-way ANOVA"
+    stat2, p2 = stats.f_oneway(*groups)
+else:
+    name2 = "Kruskal-Wallis test"
+    stat2, p2 = stats.kruskal(*groups)
+print(f"City test used: {name2}")
+results.append({
+    "test": f"8.ii {name2}: five cities",
+    "H0": "mean delivery time is equal in all five cities",
+    "H1": "at least one city has a different mean delivery time",
+    "statistic": round(float(stat2), 3), "p_value": f"{p2:.3g}", "alpha": ALPHA,
+    "decision": decide(p2, "Cities differ; a single national ETA rule is not enough.",
+                       "No city difference found; one ETA model for all cities is fine."),
+})
+
+# ---- 8.iii  chi-square: payment_mode vs cancelled ----
+table = pd.crosstab(ht["payment_mode"], ht["cancelled"])
+chi2, p3, dof, expected = stats.chi2_contingency(table)
+expected_df = pd.DataFrame(expected, index=table.index, columns=table.columns).round(1)
+print("Observed:\n", table)
+print("Expected:\n", expected_df)
+results.append({
+    "test": "8.iii Chi-square test of independence: payment_mode vs cancelled",
+    "H0": "payment mode and cancellation are independent",
+    "H1": "payment mode and cancellation are associated",
+    "statistic": round(float(chi2), 3), "p_value": f"{p3:.3g}", "alpha": ALPHA,
+    "decision": decide(p3, "Cancellation rates differ by payment mode; flag high-risk modes for review.",
+                       "No link found; payment mode need not drive cancellation checks."),
+})
+
+# ---- 8.iv  95% confidence interval for mean delivery time ----
+x = ht["delivery_time_min"]
+n, mean, s = len(x), x.mean(), x.std(ddof=1)
+half = 1.96 * s / np.sqrt(n)
+ci_low, ci_high = mean - half, mean + half
+print(f"95% CI for mean delivery time: ({ci_low:.2f}, {ci_high:.2f})")
+
+# ---- write everything to the report ----
+with open("reports/partA_data_audit.md", "a", encoding="utf-8") as f:
+    f.write("\n## Hypothesis tests (imputed training set, alpha = 0.05)\n\n")
+    f.write("### Test 8.i normality check\n\n")
+    f.write(f"Shapiro-Wilk p-values on 500-row samples: clear = {p_clear:.4g}, rain = {p_rain:.4g}. "
+            f"{'Both look normal, so a t-test is used.' if both_normal else 'At least one group is not normal, so the rank-based Mann-Whitney U test is used.'}\n\n")
+    f.write("### Results\n\n")
+    f.write(to_markdown(pd.DataFrame(results)) + "\n\n")
+    f.write("### Test 8.iii observed counts\n\n")
+    f.write(to_markdown(table.reset_index()) + "\n\n")
+    f.write("### Test 8.iii expected counts\n\n")
+    f.write(to_markdown(expected_df.reset_index()) + "\n\n")
+    f.write("A significant association does not prove that payment mode causes cancellation; "
+            "other factors such as order value or distance could drive both.\n\n")
+    f.write("### Test 8.iv 95 percent confidence interval\n\n")
+    f.write(f"n = {n}, mean = {mean:.2f}, s = {s:.2f}, 95% CI = ({ci_low:.2f}, {ci_high:.2f}) minutes.\n\n")
+    f.write("Interpretation: if we repeated the sampling many times, about 95 percent of intervals built "
+            "this way would contain the true mean delivery time. It does not mean 95 percent of orders fall "
+            "inside the interval.\n\n")
+    f.write("- Type I error (test 8.iv context): wrongly concluding the true mean differs from the "
+            "estimate when it does not (a false alarm).\n")
+    f.write("- Type II error: failing to detect a real difference (a missed effect).\n")
