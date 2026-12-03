@@ -17,3 +17,37 @@ All statistics (outlier fences, medians, mode) are learned from the training set
 - Train rows: 9568
 - Test rows: 2392
 - Outliers flagged: train 124, test 30
+
+## Merged training data: summary tables
+
+### Mean delivery time, orders and cancellation rate by city and weather
+
+| city | weather | mean_delivery_min | orders | cancel_rate |
+|---|---|---|---|---|
+| Bengaluru | clear | 51.683 | 1332 | 0.059 |
+| Bengaluru | heavy_rain | 65.616 | 140 | 0.164 |
+| Bengaluru | rain | 57.988 | 420 | 0.052 |
+| Delhi | clear | 51.388 | 1304 | 0.052 |
+| Delhi | heavy_rain | 64.714 | 149 | 0.134 |
+| Delhi | rain | 57.213 | 409 | 0.046 |
+| Hyderabad | clear | 51.418 | 1249 | 0.057 |
+| Hyderabad | heavy_rain | 65.839 | 119 | 0.118 |
+| Hyderabad | rain | 56.65 | 365 | 0.063 |
+| Mumbai | clear | 51.495 | 1502 | 0.073 |
+| Mumbai | heavy_rain | 64.611 | 186 | 0.134 |
+| Mumbai | rain | 58.15 | 431 | 0.074 |
+| Pune | clear | 51.621 | 1372 | 0.051 |
+| Pune | heavy_rain | 67.694 | 162 | 0.16 |
+| Pune | rain | 57.215 | 428 | 0.056 |
+
+### Percentage of orders with delivery time above 60 minutes, by city
+
+| city | pct_over_60 |
+|---|---|
+| Bengaluru | 30.285 |
+| Delhi | 30.72 |
+| Hyderabad | 29.198 |
+| Mumbai | 30.109 |
+| Pune | 30.02 |
+
+NumPy check: maximum difference from pandas was 0.00e+00 (percentages) and 1.07e-13 (matrix).
