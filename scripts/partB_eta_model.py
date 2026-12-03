@@ -12,6 +12,8 @@ from sklearn.linear_model import LinearRegression
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.model_selection import KFold, cross_val_score
 
+from sklearn.linear_model import RidgeCV, LassoCV, ElasticNetCV
+
 os.makedirs("reports", exist_ok=True)
 
 # ---- load the Part A split (the files with missing values, NOT the imputed ones;
@@ -75,3 +77,19 @@ k_table = pd.DataFrame(k_rows)
 print(k_table)
 best_k = int(k_table.loc[k_table["cv_rmse"].idxmin(), "k"])
 print("Best k:", best_k)
+
+# ---- task 4: regularisation (alpha chosen by 5-fold CV on the training set) ----
+alphas = np.logspace(-3, 2, 11)    # 0.001 ... 100, 11 values on a log grid
+
+ridge = RidgeCV(alphas=alphas, cv=cv).fit(X, y_train)
+lasso = LassoCV(alphas=alphas, cv=cv, max_iter=20000).fit(X, y_train)
+enet = ElasticNetCV(alphas=alphas, l1_ratio=[0.2, 0.5, 0.8], cv=cv, max_iter=20000).fit(X, y_train)
+
+print("Ridge alpha:", ridge.alpha_)
+print("Lasso alpha:", lasso.alpha_)
+print("ElasticNet alpha:", enet.alpha_, "| l1_ratio:", enet.l1_ratio_)
+
+lasso_coefs = pd.Series(lasso.coef_, index=feature_names)
+zeroed = lasso_coefs[lasso_coefs == 0].index.tolist()
+print("Lasso zeroed coefficients:", len(zeroed))
+print(zeroed)
