@@ -117,3 +117,73 @@ Impurity importance is computed on training splits and favors features with more
 |---|---|---|---|
 | Random Forest | `GridSearchCV` (12 configs) | `n_estimators=150`, `max_depth=15`, `min_samples_leaf=5` | 5.290 |
 | XGBoost | `RandomizedSearchCV` (20 configs) | `n_estimators=150`, `max_depth=3`, `learning_rate=0.15`, `subsample=1.0`, `colsample_bytree=0.8`, `min_child_weight=5` | 4.936 |
+
+## 6. Experiment log
+
+All candidate models were compared using leak-free 5-fold cross-validation (`Pipeline` refitted per fold on `train.csv` only). Only the winning model was evaluated once on the locked test set (`2,392` rows), recorded in the final row of `experiments/eta_experiments.csv`.
+
+| Step | Model | Split | RMSE (min) | Notes |
+|---|---|---|---|---|
+| 1_baseline | `DummyRegressor(mean)` | 5-fold CV | 14.555 | `train_mean=53.92` |
+| 2_linear | `LinearRegression` | 5-fold CV | 4.782 | `drop=first, rank=33` |
+| 3_knn | `KNeighborsRegressor(k=17)` | 5-fold CV | 6.983 | odd `k` in 3..31 |
+| 4_ridge | `Ridge(alpha=1.0)` | 5-fold CV | 4.782 | L2 penalty |
+| 4_lasso | `Lasso(alpha=0.01)` | 5-fold CV | 4.779 | zeroed=8 features |
+| 4_elasticnet | `ElasticNet(alpha=0.0032, l1=0.8)` | 5-fold CV | 4.781 | L1+L2 mix |
+| 5_rf_tuned | `RandomForestRegressor(tuned)` | 5-fold CV | 5.290 | `max_depth=15, min_samples_leaf=5, n_estimators=150` |
+| 5_xgb_tuned | `XGBRegressor(tuned)` | 5-fold CV | 4.936 | `n_estimators=150, max_depth=3, lr=0.15, subsample=1.0, colsample=0.8, min_child=5` |
+| **6_final_champion** | **`Lasso(alpha=0.01)`** | **locked test set (2392 rows)** | **4.910** | **66.71% below baseline (14.750 → 4.910)** |
+
+Regularised linear models beat tree ensembles because delivery time increases smoothly and linearly with distance, prep time, and rider load, whereas tree splits approximate straight lines with step functions.
+
+## 7. Residual and segment analysis
+
+Evaluated on the locked test set (`2,392` rows) using the champion `Lasso(alpha=0.01)` pipeline:
+
+- **Test RMSE:** `4.910` min | **Test MAE:** `3.537` min
+- **Mean residual (bias):** `-0.041` min | **Std:** `4.909` min
+- **Residual percentiles (5th / 50th / 95th):** `-7.41` / `-0.01` / `+7.09` min
+
+### Error by city
+
+| City | n | RMSE (min) | Mean bias (min) |
+|---|---:|---:|---:|
+| Bengaluru | 518 | 4.678 | 0.040 |
+| Delhi | 450 | 4.667 | 0.137 |
+| Hyderabad | 426 | 4.920 | -0.032 |
+| Mumbai | 525 | 4.805 | 0.034 |
+| Pune | 473 | 5.457 | -0.390 |
+
+### Error by weather
+
+| Weather | n | RMSE (min) | Mean bias (min) |
+|---|---:|---:|---:|
+| `clear` | 1670 | 4.890 | -0.048 |
+| `rain` | 492 | 4.973 | -0.037 |
+| `heavy_rain` | 184 | 4.653 | -0.450 |
+| `NA` (missing) | 46 | 5.860 | +1.822 |
+
+### Error by distance band
+
+| Distance band | n | RMSE (min) | Mean bias (min) |
+|---|---:|---:|---:|
+| `short` | 540 | 3.516 | -0.127 |
+| `medium` | 1075 | 3.954 | 0.020 |
+| `long` | 467 | 4.537 | -0.202 |
+| `very_long` | 219 | 5.783 | 0.440 |
+| `unknown` (missing `distance_km`) | 91 | 13.764 | -0.574 |
+
+### Error by peak hour (`is_peak`)
+
+| Peak (19:00–21:59) | n | RMSE (min) | Mean bias (min) |
+|---|---:|---:|---:|
+| 0 (off-peak) | 1448 | 4.817 | -0.090 |
+| 1 (peak) | 944 | 5.048 | 0.034 |
+
+**Key findings:** Overall bias is virtually zero (`-0.041` min), and errors are consistent across cities and peak hours. Error rises naturally from `3.516` min on short trips to `5.783` min on very long trips, while the largest errors occur when `distance_km` (`13.764` min RMSE) or `weather` (`5.860` min RMSE, `+1.822` min bias) is missing and filled by simple imputation.
+
+## 8. Saved model artifact
+
+- **Saved pipeline:** `models/eta_model.joblib` (full scikit-learn `Pipeline` containing `build_features`, `make_preprocessor`, and `Lasso(alpha=0.01)`).
+- **Saved metadata:** `models/eta_model_meta.json`.
+- **Verification:** Reloaded `models/eta_model.joblib` and verified predictions on `test.head(5)` match the in-memory model exactly (`np.allclose` assertion passed).

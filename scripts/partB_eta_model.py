@@ -24,6 +24,10 @@ from sklearn.model_selection import GridSearchCV, RandomizedSearchCV
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import Ridge, Lasso, ElasticNet
 
+import json
+import joblib
+from sklearn.metrics import mean_absolute_error
+
 
 os.makedirs("reports", exist_ok=True)
 
@@ -274,3 +278,61 @@ exp_df = pd.DataFrame(exp_rows)
 exp_df.to_csv("experiments/eta_experiments.csv", index=False)
 print("\nExperiment log saved to experiments/eta_experiments.csv:")
 print(exp_df.to_string(index=False))
+
+# ---- task 7: residual and segment analysis (champion model on test set) ----
+residuals = y_test - y_test_pred   # positive = actual took longer than predicted
+test_feats = build_features(test, freq_counts)
+
+eval_df = pd.DataFrame({
+    "city": test_feats["city"].values,
+    "weather": test["weather"].fillna("NA").values,
+    "dist_band": test_feats["dist_band"].values,
+    "is_peak": test_feats["is_peak"].values,
+    "actual": y_test,
+    "pred": y_test_pred,
+    "residual": residuals,
+})
+
+print("\nOverall test residuals:")
+print(f"Test RMSE: {final_test_rmse:.3f} min | MAE: {mean_absolute_error(y_test, y_test_pred):.3f} min")
+print(f"Mean residual (bias): {residuals.mean():+.3f} min | Std: {residuals.std():.3f} min")
+print(
+    "5th / 50th / 95th residual percentiles: "
+    f"{np.percentile(residuals, 5):+.2f} / {np.percentile(residuals, 50):+.2f} / {np.percentile(residuals, 95):+.2f} min"
+)
+
+for seg_col in ["city", "weather", "dist_band", "is_peak"]:
+    seg_table = (
+        eval_df.groupby(seg_col, observed=False)
+        .agg(
+            n=("actual", "size"),
+            rmse_min=("residual", lambda r: round(float(np.sqrt(np.mean(r ** 2))), 3)),
+            mean_bias=("residual", lambda r: round(float(r.mean()), 3)),
+        )
+        .reset_index()
+    )
+    print(f"\nSegment error by {seg_col}:")
+    print(seg_table.to_string(index=False))
+
+# ---- task 8: save the champion pipeline ----
+os.makedirs("models", exist_ok=True)
+model_path = "models/eta_model.joblib"
+joblib.dump(champ_pipe, model_path)
+
+loaded_pipe = joblib.load(model_path)
+check_pred = loaded_pipe.predict(test.head(5))
+assert np.allclose(check_pred, y_test_pred[:5]), "Saved model prediction mismatch!"
+
+meta = {
+    "champion_model": champ_name,
+    "baseline_test_rmse_min": round(float(baseline_rmse), 3),
+    "final_test_rmse_min": final_test_rmse,
+    "reduction_pct": reduction_pct,
+    "test_mae_min": round(float(mean_absolute_error(y_test, y_test_pred)), 3),
+    "n_train": len(train),
+    "n_test": len(test),
+}
+with open("models/eta_model_meta.json", "w") as f:
+    json.dump(meta, f, indent=2)
+
+print(f"\nSaved champion pipeline to {model_path} (reload check passed).")

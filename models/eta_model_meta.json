@@ -1,0 +1,9 @@
+{
+  "champion_model": "Lasso(alpha=0.01)",
+  "baseline_test_rmse_min": 14.75,
+  "final_test_rmse_min": 4.91,
+  "reduction_pct": 66.71,
+  "test_mae_min": 3.537,
+  "n_train": 9568,
+  "n_test": 2392
+}
