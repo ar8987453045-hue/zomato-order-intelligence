@@ -47,3 +47,40 @@ def clean_orders(df):
     _log(df, "4 remove impossible rows", log)
 
     return df, pd.DataFrame(log)
+
+
+from sklearn.model_selection import train_test_split
+
+
+def flag_outliers(train, test):
+    """Add is_outlier (1 = order_value_inr outside IQR fences).
+    Fences come from the TRAINING set only and are applied to both."""
+    q1 = train["order_value_inr"].quantile(0.25)
+    q3 = train["order_value_inr"].quantile(0.75)
+    iqr = q3 - q1
+    low, high = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    train = train.copy()
+    test = test.copy()
+    for d in (train, test):
+        d["is_outlier"] = ((d["order_value_inr"] < low) | (d["order_value_inr"] > high)).astype(int)
+    return train, test
+
+
+def impute_train_test(train, test):
+    """Fill missing values using statistics learned on the training set only."""
+    train = train.copy()
+    test = test.copy()
+    for col in ["distance_km", "prep_time_min", "rider_load"]:
+        median = train[col].median()          # learned from train only
+        train[col] = train[col].fillna(median)
+        test[col] = test[col].fillna(median)  # same number reused on test
+    mode = train["weather"].mode()[0]         # most common weather in train
+    train["weather"] = train["weather"].fillna(mode)
+    test["weather"] = test["weather"].fillna(mode)
+    return train, test
+
+
+def split_orders(clean):
+    """80/20 split, seed 42, stratified on cancelled."""
+    return train_test_split(clean, test_size=0.2, random_state=42,
+                            stratify=clean["cancelled"])
