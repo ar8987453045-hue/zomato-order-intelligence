@@ -187,3 +187,30 @@ Evaluated on the locked test set (`2,392` rows) using the champion `Lasso(alpha=
 - **Saved pipeline:** `models/eta_model.joblib` (full scikit-learn `Pipeline` containing `build_features`, `make_preprocessor`, and `Lasso(alpha=0.01)`).
 - **Saved metadata:** `models/eta_model_meta.json`.
 - **Verification:** Reloaded `models/eta_model.joblib` and verified predictions on `test.head(5)` match the in-memory model exactly (`np.allclose` assertion passed).
+
+# Part B, Stage 2: Cancellation Classification
+
+## 1. Problem framing and class imbalance
+
+- **Target:** `cancelled` (`1` = cancelled, `0` = delivered).
+- **Class balance:** `9,568` training rows (`626` cancelled, `6.54%`) and `2,392` test rows (`157` cancelled, `6.56%`).
+- **Why accuracy is misleading:** Predicting `0` for every order achieves `93.46%` accuracy while catching `0%` of cancellations. We evaluate using **ROC-AUC**, **PR-AUC** (average precision), **Precision / Recall / F1** on class `1`, and **Brier score** for probability calibration.
+- **Leakage prevention:** Features come from `src/features.py` (`build_features`), which excludes `cancelled`, `refund_issued` (post-outcome leak), and `delivery_time_min` (only known after delivery). All imputation, scaling, one-hot encoding, and SMOTE resampling run inside CV pipelines on training data only.
+
+## 2. Model comparison (5-fold Stratified CV, training set only)
+
+| Step | Model | Threshold | ROC-AUC | PR-AUC | Precision | Recall | F1 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1_baseline_cv | `Dummy (most_frequent)` | 0.50 | 0.5000 | 0.0654 | 0.0000 | 0.0000 | 0.0000 |
+| 1_baseline_cv | `LogReg (unweighted)` | 0.50 | 0.7790 | 0.2611 | 0.5029 | 0.0527 | 0.0946 |
+| 1_baseline_cv | `LogReg (balanced)` | 0.50 | 0.7766 | 0.2522 | 0.1529 | 0.6822 | 0.2497 |
+| 2_imbalance_cv | `LogReg + SMOTE` | 0.50 | 0.7740 | 0.2530 | 0.1538 | 0.6886 | 0.2514 |
+| 2_imbalance_cv | `RF (balanced)` | 0.50 | 0.7694 | 0.2434 | 0.2520 | 0.3978 | 0.3078 |
+| 2_imbalance_cv | `RF + SMOTE` | 0.50 | 0.7648 | 0.2323 | 0.3634 | 0.1006 | 0.1568 |
+| 2_imbalance_cv | `XGB (unweighted)` | 0.50 | 0.7835 | 0.2732 | 0.6109 | 0.0575 | 0.1043 |
+| 2_imbalance_cv | `XGB (scale_pos_weight)` | 0.50 | 0.7794 | 0.2639 | 0.1664 | 0.6246 | 0.2627 |
+| 3_xgb_tuned_cv | `XGBClassifier (tuned)` | 0.20 | 0.7896 | 0.2819 | 0.3158 | 0.3259 | 0.3208 |
+
+- **Top logistic regression drivers (log-odds):** `payment_mode_cod` (`+1.239`), `weather_heavy_rain` (`+1.109`), `items` (`+0.796`), `order_value_inr` (`-0.657`), `rider_load` (`+0.578`).
+- **Imbalance strategy:** `SMOTE` inside CV gave no gain over `class_weight="balanced"` on Logistic Regression and hurt Random Forest (`0.2323` vs `0.2434` PR-AUC). Keeping real unweighted probabilities with `XGBClassifier` and tuning the decision threshold achieved both the best ranking (`0.2819` PR-AUC) and well-calibrated probabilities.
+

@@ -1,0 +1,3 @@
+model,threshold,test_roc_auc,test_pr_auc,test_brier,test_precision,test_recall,test_f1
+Stage 2: XGBClassifier (tuned),0.2,0.8044,0.3511,0.0516,0.3315,0.3822,0.355
+Stage 3: PyTorch CancelMLP,0.2,0.7974,0.3282,0.0542,0.2874,0.4522,0.3515
