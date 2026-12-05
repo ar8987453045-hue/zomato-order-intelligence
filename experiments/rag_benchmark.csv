@@ -1,0 +1,5 @@
+retriever,recall_at_1,recall_at_3,mrr_at_3
+Word TF-IDF (1-2 gram),0.625,0.6875,0.6562
+Hybrid Word+Char TF-IDF,0.75,0.8125,0.7708
+Hybrid + Domain Synonyms,1.0,1.0,1.0
+BM25 (Okapi),0.5,0.75,0.6146

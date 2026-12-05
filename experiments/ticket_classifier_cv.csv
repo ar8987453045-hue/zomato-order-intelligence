@@ -1,0 +1,4 @@
+model,cv_accuracy,cv_macro_f1
+TF-IDF + LogisticRegression,1.0,1.0
+TF-IDF + LinearSVC,1.0,1.0
+TF-IDF + MultinomialNB,1.0,1.0
