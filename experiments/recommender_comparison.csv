@@ -1,0 +1,7 @@
+model,test_rmse,test_mae,precision_at_5,recall_at_5,hit_rate_at_5
+Bias baseline (user + item),1.2601,1.0533,0.016,0.0729,0.0791
+TruncatedSVD (k=3),1.2102,1.0039,0.0369,0.1718,0.1819
+TruncatedSVD (k=5),1.2139,1.0074,0.0311,0.1446,0.1538
+TruncatedSVD (k=10),1.2195,1.0122,0.0344,0.1564,0.1722
+TruncatedSVD (k=15),1.227,1.0191,0.0271,0.1239,0.1318
+Item-CF (cosine similarity),0.9747,0.7558,0.0385,0.1738,0.1863
