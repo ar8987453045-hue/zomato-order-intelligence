@@ -1,0 +1,11 @@
+step,model,split,threshold,roc_auc,pr_auc,precision,recall,f1,notes
+1_baseline_cv,Dummy (most_frequent),5-fold Stratified CV,0.5,0.5,0.0654,0.0,0.0,0.0,baseline / linear
+1_baseline_cv,LogReg (unweighted),5-fold Stratified CV,0.5,0.779,0.2611,0.5029,0.0527,0.0946,baseline / linear
+1_baseline_cv,LogReg (balanced),5-fold Stratified CV,0.5,0.7766,0.2522,0.1529,0.6822,0.2497,baseline / linear
+2_imbalance_cv,LogReg + SMOTE,5-fold Stratified CV,0.5,0.774,0.253,0.1538,0.6886,0.2514,SMOTE inside CV or tree weighting
+2_imbalance_cv,RF (balanced),5-fold Stratified CV,0.5,0.7694,0.2434,0.252,0.3978,0.3078,SMOTE inside CV or tree weighting
+2_imbalance_cv,RF + SMOTE,5-fold Stratified CV,0.5,0.7648,0.2323,0.3634,0.1006,0.1568,SMOTE inside CV or tree weighting
+2_imbalance_cv,XGB (unweighted),5-fold Stratified CV,0.5,0.7835,0.2732,0.6109,0.0575,0.1043,SMOTE inside CV or tree weighting
+2_imbalance_cv,XGB (scale_pos_weight),5-fold Stratified CV,0.5,0.7794,0.2639,0.1664,0.6246,0.2627,SMOTE inside CV or tree weighting
+3_xgb_tuned_cv,XGBClassifier(tuned),5-fold Stratified CV,0.2,0.7896,0.2819,0.3158,0.3259,0.3208,"{'model__subsample': 0.9, 'model__n_estimators': 300, 'model__min_child_weight': 1, 'model__max_depth': 2, 'model__learning_rate': 0.05, 'model__colsample_bytree': 0.8}"
+4_final_champion,XGBClassifier(tuned),locked test set (2392 rows),0.2,0.8044,0.3511,0.3315,0.3822,0.355,"Brier=0.0516, Acc=0.9089"

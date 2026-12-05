@@ -1,0 +1,20 @@
+{
+  "champion_model": "XGBClassifier(tuned)",
+  "best_params": {
+    "model__subsample": 0.9,
+    "model__n_estimators": 300,
+    "model__min_child_weight": 1,
+    "model__max_depth": 2,
+    "model__learning_rate": 0.05,
+    "model__colsample_bytree": 0.8
+  },
+  "decision_threshold": 0.2,
+  "test_roc_auc": 0.8044,
+  "test_pr_auc": 0.3511,
+  "test_brier": 0.0516,
+  "test_precision": 0.3315,
+  "test_recall": 0.3822,
+  "test_f1": 0.355,
+  "n_train": 9568,
+  "n_test": 2392
+}
