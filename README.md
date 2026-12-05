@@ -39,3 +39,41 @@ All data is synthetic, produced by `data/generate_data.py`. No real Zomato data 
 python scripts/partA_clean_and_audit.py
 
 ```
+
+## How to run the full pipeline
+
+Activate the virtual environment:
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+Run the stages in order:
+
+```powershell
+# Data generation & Part A cleaning
+python data/generate_data.py
+python scripts/partA_clean_and_audit.py
+
+# Part B: ETA regression, cancellation classifier, PyTorch neural network
+python scripts/partB_eta_model.py
+python scripts/partB_cancel_model.py
+python scripts/partB_nn_model.py
+
+# Part C: Segmentation, anomaly detection, recommender
+python scripts/partC_segmentation.py
+python scripts/partC_anomalies.py
+python scripts/partC_recommender.py
+
+# Part D: Ticket classifier & grounded policy RAG
+python scripts/partD_ticket_classifier.py
+python scripts/partD_rag.py
+
+# Part E: MLOps gates, drift monitoring, API tests, and live server
+python mlops/release_gate.py
+python mlops/monitoring.py
+pytest -v
+uvicorn app.main:app --reload
+```
+
+Once `uvicorn` is running, open **`http://127.0.0.1:8000/docs`** in your browser to test `/predict/order`, `/recommend/{user_id}`, and `/support/ask` interactively.
