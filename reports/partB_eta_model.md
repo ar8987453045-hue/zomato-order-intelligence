@@ -118,99 +118,59 @@ Impurity importance is computed on training splits and favors features with more
 | Random Forest | `GridSearchCV` (12 configs) | `n_estimators=150`, `max_depth=15`, `min_samples_leaf=5` | 5.290 |
 | XGBoost | `RandomizedSearchCV` (20 configs) | `n_estimators=150`, `max_depth=3`, `learning_rate=0.15`, `subsample=1.0`, `colsample_bytree=0.8`, `min_child_weight=5` | 4.936 |
 
-## 6. Experiment log
+## 6. Experiment log and validation protocol
 
-All candidate models were compared using leak-free 5-fold cross-validation (`Pipeline` refitted per fold on `train.csv` only). Only the winning model was evaluated once on the locked test set (`2,392` rows), recorded in the final row of `experiments/eta_experiments.csv`.
+All runs are logged in `experiments/experiment_log.csv` (`14` rows: `RUN-01` through `RUN-13` plus `FINAL`) with `data_version = 923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893` (SHA-256 of `data/train.csv`). Frequency counts (`freq_counts`) use no target, so computing them once on `train.csv` is leak-free. All candidate models were selected purely using 5-fold CV and the 80/20 validation split (`random_state=42`); `test_*` columns remain empty except on the single `FINAL` row.
 
-| Step | Model | Split | RMSE (min) | Notes |
-|---|---|---|---|---|
-| 1_baseline | `DummyRegressor(mean)` | 5-fold CV | 14.555 | `train_mean=53.92` |
-| 2_linear | `LinearRegression` | 5-fold CV | 4.782 | `drop=first, rank=33` |
-| 3_knn | `KNeighborsRegressor(k=17)` | 5-fold CV | 6.983 | odd `k` in 3..31 |
-| 4_ridge | `Ridge(alpha=1.0)` | 5-fold CV | 4.782 | L2 penalty |
-| 4_lasso | `Lasso(alpha=0.01)` | 5-fold CV | 4.779 | zeroed=8 features |
-| 4_elasticnet | `ElasticNet(alpha=0.0032, l1=0.8)` | 5-fold CV | 4.781 | L1+L2 mix |
-| 5_rf_tuned | `RandomForestRegressor(tuned)` | 5-fold CV | 5.290 | `max_depth=15, min_samples_leaf=5, n_estimators=150` |
-| 5_xgb_tuned | `XGBRegressor(tuned)` | 5-fold CV | 4.936 | `n_estimators=150, max_depth=3, lr=0.15, subsample=1.0, colsample=0.8, min_child=5` |
-| **6_final_champion** | **`Lasso(alpha=0.01)`** | **locked test set (2392 rows)** | **4.910** | **66.71% below baseline (14.750 → 4.910)** |
+| `run_id` | Model | CV RMSE mean | CV RMSE std | Val RMSE | Test RMSE | Test MAE | Test R2 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| RUN-01 | `LinearRegression` | 4.782 | 0.141 | 4.769 | — | — | — |
+| RUN-02 | `KNeighborsRegressor(k=17)` | 6.983 | 0.230 | 6.902 | — | — | — |
+| RUN-03 | `Ridge` | 4.782 | 0.141 | 4.768 | — | — | — |
+| RUN-04 | `Lasso` | 4.779 | 0.142 | 4.766 | — | — | — |
+| RUN-05 | `ElasticNet` | 4.781 | 0.141 | 4.766 | — | — | — |
+| RUN-06 | `RandomForestRegressor(base)` | 5.358 | 0.129 | 5.306 | — | — | — |
+| RUN-07 | `RandomForestRegressor(grid_1)` | 5.290 | 0.131 | 5.253 | — | — | — |
+| RUN-08 | `RandomForestRegressor(grid_2)` | 5.291 | 0.131 | 5.253 | — | — | — |
+| RUN-09 | `RandomForestRegressor(grid_3)` | 5.291 | 0.137 | 5.248 | — | — | — |
+| RUN-10 | `XGBRegressor(early_stop_n)` | 4.986 | 0.129 | 4.988 | — | — | — |
+| RUN-11 | `XGBRegressor(rand_1)` | 4.936 | 0.142 | 4.949 | — | — | — |
+| RUN-12 | `XGBRegressor(rand_2)` | 4.940 | 0.150 | 4.957 | — | — | — |
+| RUN-13 | `XGBRegressor(rand_3)` | 4.963 | 0.141 | 4.982 | — | — | — |
+| **FINAL** | **`Lasso(alpha=0.01)`** | **4.779** | **0.142** | **4.766** | **4.910** | **3.537** | **0.8892** |
 
-Regularised linear models beat tree ensembles because delivery time increases smoothly and linearly with distance, prep time, and rider load, whereas tree splits approximate straight lines with step functions.
+- **Success check:** Baseline test RMSE is `14.750` min (30% reduction target: `10.325` min). From the `FINAL` row, our champion achieves **`4.910` min** (**`66.71%` reduction**), beating the target easily.
 
 ## 7. Residual and segment analysis
 
-Evaluated on the locked test set (`2,392` rows) using the champion `Lasso(alpha=0.01)` pipeline:
+- **Overall test residuals (`actual - predicted`):** Mean residual = `-0.041` min, residual std = `4.909` min, Test RMSE = `4.910` min, Test MAE = `3.537` min, Test R2 = `0.8892`.
+- **Business translation:** A typical delivery-time estimate is off by about **3.5 minutes** (MAE `3.537` min, RMSE `4.910` min).
 
-- **Test RMSE:** `4.910` min | **Test MAE:** `3.537` min
-- **Mean residual (bias):** `-0.041` min | **Std:** `4.909` min
-- **Residual percentiles (5th / 50th / 95th):** `-7.41` / `-0.01` / `+7.09` min
+### Test RMSE and residual spread by city
 
-### Error by city
-
-| City | n | RMSE (min) | Mean bias (min) |
+| City | n | RMSE (min) | Residual std (min) |
 |---|---:|---:|---:|
-| Bengaluru | 518 | 4.678 | 0.040 |
-| Delhi | 450 | 4.667 | 0.137 |
-| Hyderabad | 426 | 4.920 | -0.032 |
-| Mumbai | 525 | 4.805 | 0.034 |
-| Pune | 473 | 5.457 | -0.390 |
+| Bengaluru | 518 | 4.678 | 4.682 |
+| Delhi | 450 | 4.667 | 4.670 |
+| Hyderabad | 426 | 4.920 | 4.926 |
+| Mumbai | 525 | 4.805 | 4.810 |
+| Pune | 473 | 5.457 | 5.449 |
 
-### Error by weather
+### Test RMSE and residual spread by distance band (cut points: 2 km, 5 km)
 
-| Weather | n | RMSE (min) | Mean bias (min) |
+| Distance group | n | RMSE (min) | Residual std (min) |
 |---|---:|---:|---:|
-| `clear` | 1670 | 4.890 | -0.048 |
-| `rain` | 492 | 4.973 | -0.037 |
-| `heavy_rain` | 184 | 4.653 | -0.450 |
-| `NA` (missing) | 46 | 5.860 | +1.822 |
+| `short (<=2 km)` | 540 | 3.516 | 3.517 |
+| `medium (2-5 km)` | 1075 | 3.954 | 3.956 |
+| `long (>5 km)` | 686 | 4.969 | 4.973 |
+| `distance missing` | 91 | 13.764 | 13.828 |
 
-### Error by distance band
-
-| Distance band | n | RMSE (min) | Mean bias (min) |
-|---|---:|---:|---:|
-| `short` | 540 | 3.516 | -0.127 |
-| `medium` | 1075 | 3.954 | 0.020 |
-| `long` | 467 | 4.537 | -0.202 |
-| `very_long` | 219 | 5.783 | 0.440 |
-| `unknown` (missing `distance_km`) | 91 | 13.764 | -0.574 |
-
-### Error by peak hour (`is_peak`)
-
-| Peak (19:00–21:59) | n | RMSE (min) | Mean bias (min) |
-|---|---:|---:|---:|
-| 0 (off-peak) | 1448 | 4.817 | -0.090 |
-| 1 (peak) | 944 | 5.048 | 0.034 |
-
-**Key findings:** Overall bias is virtually zero (`-0.041` min), and errors are consistent across cities and peak hours. Error rises naturally from `3.516` min on short trips to `5.783` min on very long trips, while the largest errors occur when `distance_km` (`13.764` min RMSE) or `weather` (`5.860` min RMSE, `+1.822` min bias) is missing and filled by simple imputation.
+- **Spread pattern:** The spread of errors **widens steadily with distance** (`3.517` → `3.956` → `4.973` min), meaning longer trips carry higher delivery-time uncertainty and should be shown to customers as a wider ETA range (e.g., ±5–10 minutes) rather than a single exact minute.
+- **Model limitations:** The model is least reliable when `distance_km` is missing (`91` orders, `13.764` min RMSE) because median imputation guesses a mid-range trip regardless of true distance. It also assumes `prep_time_min` and `rider_load` are available at estimate time and cannot account for unlogged events such as traffic accidents or sudden kitchen delays.
 
 ## 8. Saved model artifact
 
-- **Saved pipeline:** `models/eta_model.joblib` (full scikit-learn `Pipeline` containing `build_features`, `make_preprocessor`, and `Lasso(alpha=0.01)`).
-- **Saved metadata:** `models/eta_model_meta.json`.
-- **Verification:** Reloaded `models/eta_model.joblib` and verified predictions on `test.head(5)` match the in-memory model exactly (`np.allclose` assertion passed).
-
-# Part B, Stage 2: Cancellation Classification
-
-## 1. Problem framing and class imbalance
-
-- **Target:** `cancelled` (`1` = cancelled, `0` = delivered).
-- **Class balance:** `9,568` training rows (`626` cancelled, `6.54%`) and `2,392` test rows (`157` cancelled, `6.56%`).
-- **Why accuracy is misleading:** Predicting `0` for every order achieves `93.46%` accuracy while catching `0%` of cancellations. We evaluate using **ROC-AUC**, **PR-AUC** (average precision), **Precision / Recall / F1** on class `1`, and **Brier score** for probability calibration.
-- **Leakage prevention:** Features come from `src/features.py` (`build_features`), which excludes `cancelled`, `refund_issued` (post-outcome leak), and `delivery_time_min` (only known after delivery). All imputation, scaling, one-hot encoding, and SMOTE resampling run inside CV pipelines on training data only.
-
-## 2. Model comparison (5-fold Stratified CV, training set only)
-
-| Step | Model | Threshold | ROC-AUC | PR-AUC | Precision | Recall | F1 |
-|---|---|---:|---:|---:|---:|---:|---:|
-| 1_baseline_cv | `Dummy (most_frequent)` | 0.50 | 0.5000 | 0.0654 | 0.0000 | 0.0000 | 0.0000 |
-| 1_baseline_cv | `LogReg (unweighted)` | 0.50 | 0.7790 | 0.2611 | 0.5029 | 0.0527 | 0.0946 |
-| 1_baseline_cv | `LogReg (balanced)` | 0.50 | 0.7766 | 0.2522 | 0.1529 | 0.6822 | 0.2497 |
-| 2_imbalance_cv | `LogReg + SMOTE` | 0.50 | 0.7740 | 0.2530 | 0.1538 | 0.6886 | 0.2514 |
-| 2_imbalance_cv | `RF (balanced)` | 0.50 | 0.7694 | 0.2434 | 0.2520 | 0.3978 | 0.3078 |
-| 2_imbalance_cv | `RF + SMOTE` | 0.50 | 0.7648 | 0.2323 | 0.3634 | 0.1006 | 0.1568 |
-| 2_imbalance_cv | `XGB (unweighted)` | 0.50 | 0.7835 | 0.2732 | 0.6109 | 0.0575 | 0.1043 |
-| 2_imbalance_cv | `XGB (scale_pos_weight)` | 0.50 | 0.7794 | 0.2639 | 0.1664 | 0.6246 | 0.2627 |
-| 3_xgb_tuned_cv | `XGBClassifier (tuned)` | 0.20 | 0.7896 | 0.2819 | 0.3158 | 0.3259 | 0.3208 |
-
-- **Top logistic regression drivers (log-odds):** `payment_mode_cod` (`+1.239`), `weather_heavy_rain` (`+1.109`), `items` (`+0.796`), `order_value_inr` (`-0.657`), `rider_load` (`+0.578`).
-- **Imbalance strategy:** `SMOTE` inside CV gave no gain over `class_weight="balanced"` on Logistic Regression and hurt Random Forest (`0.2323` vs `0.2434` PR-AUC). Keeping real unweighted probabilities with `XGBClassifier` and tuning the decision threshold achieved both the best ranking (`0.2819` PR-AUC) and well-calibrated probabilities.
-
+- **Artifact path:** `models/eta_pipeline.joblib` (`0.0035 MB`, well under the 25 MB limit, saved with `compress=3` using `build_features` as its first step).
+- **SHA-256 hash:** `77969c575005edf5f9219266d928c45c5e895c88bf1ff60e53bf0c248b2f845d`.
+- **Verification:** Reloaded `models/eta_pipeline.joblib` and predicted 5 rows of `data/test.csv` (`[49.49, 56.91, 58.78, 35.21, 58.42]`), matching in-memory predictions identically.
+- **Security note:** A `.joblib` (pickle-based) model file can execute arbitrary code on deserialization and must **never be loaded from an untrusted source**.

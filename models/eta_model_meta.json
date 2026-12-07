@@ -1,9 +1,12 @@
 {
-  "champion_model": "Lasso(alpha=0.01)",
+  "champion_model": "Lasso",
+  "pipeline_path": "models/eta_pipeline.joblib",
+  "pipeline_sha256": "77969c575005edf5f9219266d928c45c5e895c88bf1ff60e53bf0c248b2f845d",
+  "size_mb": 0.0035,
+  "data_version_sha256": "923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893",
   "baseline_test_rmse_min": 14.75,
   "final_test_rmse_min": 4.91,
-  "reduction_pct": 66.71,
   "test_mae_min": 3.537,
-  "n_train": 9568,
-  "n_test": 2392
+  "test_r2": 0.8892,
+  "reduction_pct": 66.71
 }

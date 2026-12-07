@@ -28,6 +28,9 @@ import json
 import joblib
 from sklearn.metrics import mean_absolute_error
 
+import hashlib
+from sklearn.metrics import mean_absolute_error, r2_score
+
 
 os.makedirs("reports", exist_ok=True)
 
@@ -209,130 +212,192 @@ xgb_search.fit(train, y_train)
 print("\nBest XGB params (RandomizedSearchCV):", xgb_search.best_params_)
 print("Best XGB CV RMSE:", round(float(-xgb_search.best_score_), 3))
 
-# ---- task 6: leak-free experiment log + true champion selection ----
+# ---- task 6: rubric-compliant experiment_log.csv (>=12 runs, SHA-256 data_version) ----
 os.makedirs("experiments", exist_ok=True)
+os.makedirs("models", exist_ok=True)
 
-def linear_pipe(model):
+with open("data/train.csv", "rb") as f:
+    train_sha256 = hashlib.sha256(f.read()).hexdigest()
+
+def make_full_pipe(model, drop_first):
     return Pipeline([
         ("features", FunctionTransformer(build_features, kw_args={"freq_counts": freq_counts})),
-        ("prep", make_preprocessor(drop_first=True)),
+        ("prep", make_preprocessor(drop_first=drop_first)),
         ("model", model),
     ])
 
-def cv_rmse(estimator, X_in, y_in):
-    scores = cross_val_score(estimator, X_in, y_in, cv=cv,
-                             scoring="neg_root_mean_squared_error", n_jobs=-1)
-    return round(float(-scores.mean()), 3)
+def log_run(run_id, model_name, estimator, drop_first, params_dict, notes=""):
+    pipe_cv = make_full_pipe(estimator, drop_first=drop_first)
+    scores = cross_val_score(
+        pipe_cv, train, y_train, cv=cv,
+        scoring="neg_root_mean_squared_error", n_jobs=-1
+    )
+    cv_rmses = -scores
 
-candidates = [
-    ("1_baseline", "DummyRegressor(mean)", linear_pipe(DummyRegressor(strategy="mean")),
-     f"train_mean={train_mean:.2f}"),
-    ("2_linear", "LinearRegression", linear_pipe(LinearRegression()),
-     "drop=first, rank=33"),
-    ("3_knn", f"KNeighborsRegressor(k={best_k})", linear_pipe(KNeighborsRegressor(n_neighbors=best_k)),
-     "odd k in 3..31"),
-    ("4_ridge", f"Ridge(alpha={ridge.alpha_})", linear_pipe(Ridge(alpha=ridge.alpha_)),
-     "L2 penalty"),
-    ("4_lasso", f"Lasso(alpha={lasso.alpha_})", linear_pipe(Lasso(alpha=lasso.alpha_, max_iter=20000)),
-     f"zeroed={len(zeroed)} features"),
-    ("4_elasticnet", f"ElasticNet(alpha={round(float(enet.alpha_), 4)}, l1={enet.l1_ratio_})",
-     linear_pipe(ElasticNet(alpha=enet.alpha_, l1_ratio=enet.l1_ratio_, max_iter=20000)),
-     "L1+L2 mix"),
+    pipe_val = make_full_pipe(estimator, drop_first=drop_first)
+    pipe_val.fit(train_sub, y_sub)
+    val_pred = pipe_val.predict(val_sub)
+    v_rmse = round(rmse(y_val, val_pred), 3)
+
+    return {
+        "run_id": run_id,
+        "model": model_name,
+        "data_version": train_sha256,
+        "params_json": json.dumps(params_dict, sort_keys=True),
+        "cv_rmse_mean": round(float(cv_rmses.mean()), 3),
+        "cv_rmse_std": round(float(cv_rmses.std()), 3),
+        "val_rmse": v_rmse,
+        "test_rmse": np.nan,
+        "test_mae": np.nan,
+        "test_r2": np.nan,
+        "notes": notes,
+    }, pipe_cv
+
+run_specs = [
+    ("RUN-01", "LinearRegression", LinearRegression(), True, {"drop": "first"}, "OLS baseline"),
+    ("RUN-02", f"KNeighborsRegressor(k={best_k})", KNeighborsRegressor(n_neighbors=best_k), True,
+     {"n_neighbors": best_k}, "Best odd k from 5-fold CV"),
+    ("RUN-03", "Ridge", Ridge(alpha=float(ridge.alpha_)), True, {"alpha": float(ridge.alpha_)}, "L2 regularisation"),
+    ("RUN-04", "Lasso", Lasso(alpha=float(lasso.alpha_), max_iter=20000), True,
+     {"alpha": float(lasso.alpha_)}, f"L1 regularisation; zeroed={len(zeroed)}"),
+    ("RUN-05", "ElasticNet", ElasticNet(alpha=float(enet.alpha_), l1_ratio=float(enet.l1_ratio_), max_iter=20000), True,
+     {"alpha": round(float(enet.alpha_), 5), "l1_ratio": float(enet.l1_ratio_)}, "L1+L2 mix"),
+    ("RUN-06", "RandomForestRegressor(base)",
+     RandomForestRegressor(n_estimators=200, min_samples_leaf=10, random_state=42, n_jobs=-1), False,
+     {"n_estimators": 200, "min_samples_leaf": 10}, "Untuned RF"),
 ]
 
+# Add top 3 RF GridSearch configs (RUN-07..RUN-09)
+rf_order = np.argsort(rf_search.cv_results_["rank_test_score"])[:3]
+for idx_i, r_idx in enumerate(rf_order, start=7):
+    p = {k.replace("model__", ""): v for k, v in rf_search.cv_results_["params"][r_idx].items()}
+    run_specs.append((
+        f"RUN-{idx_i:02d}", f"RandomForestRegressor(grid_{idx_i-6})",
+        RandomForestRegressor(**p, random_state=42, n_jobs=-1), False, p, "RF GridSearchCV candidate"
+    ))
+
+# RUN-10: XGBoost with early-stopped n_estimators (no early_stopping_rounds inside CV)
+xgb_n_opt = int(xgb.best_iteration + 1)
+run_specs.append((
+    "RUN-10", "XGBRegressor(early_stop_n)",
+    XGBRegressor(n_estimators=xgb_n_opt, learning_rate=0.05, max_depth=5, random_state=42, n_jobs=-1), False,
+    {"n_estimators": xgb_n_opt, "learning_rate": 0.05, "max_depth": 5}, "Fixed trees from val early stop"
+))
+
+# Add top 3 XGB RandomizedSearch configs (RUN-11..RUN-13)
+xgb_order = np.argsort(xgb_search.cv_results_["rank_test_score"])[:3]
+for idx_i, x_idx in enumerate(xgb_order, start=11):
+    p = {k.replace("model__", ""): v for k, v in xgb_search.cv_results_["params"][x_idx].items()}
+    run_specs.append((
+        f"RUN-{idx_i:02d}", f"XGBRegressor(rand_{idx_i-10})",
+        XGBRegressor(**p, random_state=42, n_jobs=-1), False, p, "XGB RandomizedSearchCV candidate"
+    ))
+
 exp_rows = []
-cv_pool = []   # (cv_score, model_name, fitted_or_unfitted_pipe)
+cv_candidates = []
+for r_id, m_name, est, df_flag, p_dict, note in run_specs:
+    row, pipe_obj = log_run(r_id, m_name, est, df_flag, p_dict, note)
+    exp_rows.append(row)
+    cv_candidates.append((row["cv_rmse_mean"], row["val_rmse"], m_name, p_dict, pipe_obj))
 
-for step, name, pipe, notes in candidates:
-    score = cv_rmse(pipe, train, y_train)
-    exp_rows.append({"step": step, "model": name, "split": "5-fold CV",
-                     "rmse_min": score, "notes": notes})
-    cv_pool.append((score, name, pipe))
-
-rf_cv = round(float(-rf_search.best_score_), 3)
-xgb_cv = round(float(-xgb_search.best_score_), 3)
-exp_rows.append({"step": "5_rf_tuned", "model": "RandomForestRegressor(tuned)", "split": "5-fold CV",
-                 "rmse_min": rf_cv, "notes": str(rf_search.best_params_)})
-exp_rows.append({"step": "5_xgb_tuned", "model": "XGBRegressor(tuned)", "split": "5-fold CV",
-                 "rmse_min": xgb_cv, "notes": str(xgb_search.best_params_)})
-cv_pool.append((rf_cv, "RandomForestRegressor(tuned)", rf_search.best_estimator_))
-cv_pool.append((xgb_cv, "XGBRegressor(tuned)", xgb_search.best_estimator_))
-
-# Pick the overall lowest 5-fold CV RMSE across all 8 models
-best_cv_score, champ_name, champ_pipe = min(cv_pool, key=lambda x: x[0])
+# Select champion strictly by lowest 5-fold CV RMSE (never touching test)
+best_cv_mean, best_val_rmse, champ_name, champ_params, champ_pipe = min(cv_candidates, key=lambda x: x[0])
 champ_pipe.fit(train, y_train)
-
 y_test_pred = champ_pipe.predict(test)
+
 final_test_rmse = round(rmse(y_test, y_test_pred), 3)
+final_test_mae = round(float(mean_absolute_error(y_test, y_test_pred)), 3)
+final_test_r2 = round(float(r2_score(y_test, y_test_pred)), 4)
 reduction_pct = round(100.0 * (baseline_rmse - final_test_rmse) / baseline_rmse, 2)
 
+# Recompute CV std for champion row
+champ_row = [r for r in exp_rows if r["model"] == champ_name][0]
 exp_rows.append({
-    "step": "6_final_champion",
+    "run_id": "FINAL",
     "model": champ_name,
-    "split": "locked test set (2392 rows)",
-    "rmse_min": final_test_rmse,
+    "data_version": train_sha256,
+    "params_json": json.dumps(champ_params, sort_keys=True),
+    "cv_rmse_mean": best_cv_mean,
+    "cv_rmse_std": champ_row["cv_rmse_std"],
+    "val_rmse": best_val_rmse,
+    "test_rmse": final_test_rmse,
+    "test_mae": final_test_mae,
+    "test_r2": final_test_r2,
     "notes": f"{reduction_pct}% below baseline ({baseline_rmse:.3f} -> {final_test_rmse:.3f})",
 })
 
 exp_df = pd.DataFrame(exp_rows)
-exp_df.to_csv("experiments/eta_experiments.csv", index=False)
-print("\nExperiment log saved to experiments/eta_experiments.csv:")
-print(exp_df.to_string(index=False))
+exp_df.to_csv("experiments/experiment_log.csv", index=False)
+print(f"\nSaved {len(exp_df)} runs to experiments/experiment_log.csv (data_version={train_sha256[:12]}...):")
+print(exp_df[["run_id", "model", "cv_rmse_mean", "cv_rmse_std", "val_rmse", "test_rmse", "test_mae", "test_r2"]].to_string(index=False))
 
-# ---- task 7: residual and segment analysis (champion model on test set) ----
-residuals = y_test - y_test_pred   # positive = actual took longer than predicted
-test_feats = build_features(test, freq_counts)
+# ---- task 7: residual & segment analysis (3 distance bands + distance missing) ----
+residuals = y_test - y_test_pred
+dist_raw = test["distance_km"]
+band_3 = pd.Series("distance missing", index=test.index, dtype="object")
+has_dist = dist_raw.notna()
+band_3[has_dist] = pd.cut(
+    dist_raw[has_dist],
+    bins=[-np.inf, 2.0, 5.0, np.inf],
+    labels=["short (<=2 km)", "medium (2-5 km)", "long (>5 km)"],
+).astype(str)
 
 eval_df = pd.DataFrame({
-    "city": test_feats["city"].values,
-    "weather": test["weather"].fillna("NA").values,
-    "dist_band": test_feats["dist_band"].values,
-    "is_peak": test_feats["is_peak"].values,
+    "city": test["city"].values,
+    "dist_group": band_3.values,
     "actual": y_test,
     "pred": y_test_pred,
     "residual": residuals,
 })
 
-print("\nOverall test residuals:")
-print(f"Test RMSE: {final_test_rmse:.3f} min | MAE: {mean_absolute_error(y_test, y_test_pred):.3f} min")
-print(f"Mean residual (bias): {residuals.mean():+.3f} min | Std: {residuals.std():.3f} min")
-print(
-    "5th / 50th / 95th residual percentiles: "
-    f"{np.percentile(residuals, 5):+.2f} / {np.percentile(residuals, 50):+.2f} / {np.percentile(residuals, 95):+.2f} min"
-)
+print("\nOverall test residuals (actual - predicted):")
+print(f"Mean residual: {residuals.mean():+.3f} min | Residual std: {residuals.std():.3f} min")
+print(f"Test RMSE: {final_test_rmse:.3f} min | Test MAE: {final_test_mae:.3f} min | Test R2: {final_test_r2:.4f}")
 
-for seg_col in ["city", "weather", "dist_band", "is_peak"]:
-    seg_table = (
-        eval_df.groupby(seg_col, observed=False)
-        .agg(
-            n=("actual", "size"),
-            rmse_min=("residual", lambda r: round(float(np.sqrt(np.mean(r ** 2))), 3)),
-            mean_bias=("residual", lambda r: round(float(r.mean()), 3)),
-        )
-        .reset_index()
-    )
-    print(f"\nSegment error by {seg_col}:")
-    print(seg_table.to_string(index=False))
+city_tbl = eval_df.groupby("city").agg(
+    n=("actual", "size"),
+    rmse_min=("residual", lambda r: round(float(np.sqrt(np.mean(r ** 2))), 3)),
+    resid_std=("residual", lambda r: round(float(r.std()), 3)),
+).reset_index()
+print("\nTest RMSE by city:")
+print(city_tbl.to_string(index=False))
 
-# ---- task 8: save the champion pipeline ----
-os.makedirs("models", exist_ok=True)
-model_path = "models/eta_model.joblib"
-joblib.dump(champ_pipe, model_path)
+dist_tbl = eval_df.groupby("dist_group").agg(
+    n=("actual", "size"),
+    rmse_min=("residual", lambda r: round(float(np.sqrt(np.mean(r ** 2))), 3)),
+    resid_std=("residual", lambda r: round(float(r.std()), 3)),
+).reset_index()
+print("\nTest RMSE by distance band (with separate 'distance missing' row):")
+print(dist_tbl.to_string(index=False))
 
-loaded_pipe = joblib.load(model_path)
-check_pred = loaded_pipe.predict(test.head(5))
-assert np.allclose(check_pred, y_test_pred[:5]), "Saved model prediction mismatch!"
+# ---- task 8: save models/eta_pipeline.joblib (<25 MB), SHA-256, and verify 5 test rows ----
+pipe_path = "models/eta_pipeline.joblib"
+joblib.dump(champ_pipe, pipe_path, compress=3)
+size_mb = os.path.getsize(pipe_path) / (1024 * 1024)
+with open(pipe_path, "rb") as f:
+    model_sha256 = hashlib.sha256(f.read()).hexdigest()
 
-meta = {
-    "champion_model": champ_name,
-    "baseline_test_rmse_min": round(float(baseline_rmse), 3),
-    "final_test_rmse_min": final_test_rmse,
-    "reduction_pct": reduction_pct,
-    "test_mae_min": round(float(mean_absolute_error(y_test, y_test_pred)), 3),
-    "n_train": len(train),
-    "n_test": len(test),
-}
+reloaded = joblib.load(pipe_path)
+five_preds = reloaded.predict(test.head(5))
+assert np.allclose(five_preds, y_test_pred[:5]), "Reloaded pipeline prediction mismatch!"
+assert size_mb < 25.0, f"Model file too large: {size_mb:.2f} MB"
+
+# Also update metadata JSON for Part E compatibility
 with open("models/eta_model_meta.json", "w") as f:
-    json.dump(meta, f, indent=2)
+    json.dump({
+        "champion_model": champ_name,
+        "pipeline_path": pipe_path,
+        "pipeline_sha256": model_sha256,
+        "size_mb": round(size_mb, 4),
+        "data_version_sha256": train_sha256,
+        "baseline_test_rmse_min": round(float(baseline_rmse), 3),
+        "final_test_rmse_min": final_test_rmse,
+        "test_mae_min": final_test_mae,
+        "test_r2": final_test_r2,
+        "reduction_pct": reduction_pct,
+    }, f, indent=2)
 
-print(f"\nSaved champion pipeline to {model_path} (reload check passed).")
+print(f"\nSaved {pipe_path} ({size_mb:.4f} MB)")
+print(f"Pipeline SHA-256: {model_sha256}")
+print(f"Data SHA-256:     {train_sha256}")
+print("5 test row predictions:", np.round(five_preds, 2))

@@ -1,0 +1,15 @@
+run_id,model,data_version,params_json,cv_rmse_mean,cv_rmse_std,val_rmse,test_rmse,test_mae,test_r2,notes
+RUN-01,LinearRegression,923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""drop"": ""first""}",4.782,0.141,4.769,,,,OLS baseline
+RUN-02,KNeighborsRegressor(k=17),923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""n_neighbors"": 17}",6.983,0.23,6.902,,,,Best odd k from 5-fold CV
+RUN-03,Ridge,923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""alpha"": 1.0}",4.782,0.141,4.768,,,,L2 regularisation
+RUN-04,Lasso,923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""alpha"": 0.01}",4.779,0.142,4.766,,,,L1 regularisation; zeroed=8
+RUN-05,ElasticNet,923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""alpha"": 0.00316, ""l1_ratio"": 0.8}",4.781,0.141,4.766,,,,L1+L2 mix
+RUN-06,RandomForestRegressor(base),923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""min_samples_leaf"": 10, ""n_estimators"": 200}",5.358,0.129,5.306,,,,Untuned RF
+RUN-07,RandomForestRegressor(grid_1),923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""max_depth"": 15, ""min_samples_leaf"": 5, ""n_estimators"": 150}",5.29,0.131,5.253,,,,RF GridSearchCV candidate
+RUN-08,RandomForestRegressor(grid_2),923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""max_depth"": null, ""min_samples_leaf"": 5, ""n_estimators"": 150}",5.291,0.131,5.253,,,,RF GridSearchCV candidate
+RUN-09,RandomForestRegressor(grid_3),923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""max_depth"": 15, ""min_samples_leaf"": 5, ""n_estimators"": 300}",5.291,0.137,5.248,,,,RF GridSearchCV candidate
+RUN-10,XGBRegressor(early_stop_n),923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""learning_rate"": 0.05, ""max_depth"": 5, ""n_estimators"": 141}",4.986,0.129,4.988,,,,Fixed trees from val early stop
+RUN-11,XGBRegressor(rand_1),923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""colsample_bytree"": 0.8, ""learning_rate"": 0.15, ""max_depth"": 3, ""min_child_weight"": 5, ""n_estimators"": 150, ""subsample"": 1.0}",4.936,0.142,4.949,,,,XGB RandomizedSearchCV candidate
+RUN-12,XGBRegressor(rand_2),923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""colsample_bytree"": 1.0, ""learning_rate"": 0.05, ""max_depth"": 4, ""min_child_weight"": 5, ""n_estimators"": 200, ""subsample"": 0.9}",4.94,0.15,4.957,,,,XGB RandomizedSearchCV candidate
+RUN-13,XGBRegressor(rand_3),923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""colsample_bytree"": 1.0, ""learning_rate"": 0.05, ""max_depth"": 4, ""min_child_weight"": 1, ""n_estimators"": 150, ""subsample"": 1.0}",4.963,0.141,4.982,,,,XGB RandomizedSearchCV candidate
+FINAL,Lasso,923006c6e94cf2a74a13eb5171e66519df512b19410e968bdf9435953d59d893,"{""alpha"": 0.01}",4.779,0.142,4.766,4.91,3.537,0.8892,66.71% below baseline (14.750 -> 4.910)
