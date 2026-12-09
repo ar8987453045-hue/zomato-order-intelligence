@@ -9,27 +9,18 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader, TensorDataset
-from sklearn.metrics import (
-    accuracy_score,
-    average_precision_score,
-    brier_score_loss,
-    confusion_matrix,
-    f1_score,
-    precision_score,
-    recall_score,
-    roc_auc_score,
-)
+from sklearn.metrics import average_precision_score, confusion_matrix, precision_score, recall_score
 from sklearn.model_selection import train_test_split
+from torch.utils.data import DataLoader, TensorDataset
+
 from src.features import build_features, make_preprocessor
 
-# ---- reproducibility ----
 np.random.seed(42)
 torch.manual_seed(42)
 os.makedirs("models", exist_ok=True)
-os.makedirs("experiments", exist_ok=True)
+os.makedirs("reports", exist_ok=True)
 
-# ---- 1. load data and make a leak-free 80/20 stratified validation split ----
+# ---- Load Stage 2 split & preprocessing (dense arrays) ----
 train = pd.read_csv("data/train.csv")
 test = pd.read_csv("data/test.csv")
 TARGET = "cancelled"
@@ -47,55 +38,61 @@ y_sub = train_sub[TARGET].to_numpy(dtype=np.float32)
 y_val = val_sub[TARGET].to_numpy(dtype=np.float32)
 y_test = test[TARGET].to_numpy(dtype=np.float32)
 
-# Fit frequency counts and preprocessing on train_sub ONLY
-freq_counts = train_sub["restaurant_id"].value_counts().to_dict()
-prep = make_preprocessor(drop_first=True)
+freq_counts = train["restaurant_id"].value_counts().to_dict()
+prep = make_preprocessor(drop_first=False)
 
-X_sub = prep.fit_transform(build_features(train_sub, freq_counts)).astype(np.float32)
-X_val = prep.transform(build_features(val_sub, freq_counts)).astype(np.float32)
-X_test = prep.transform(build_features(test, freq_counts)).astype(np.float32)
+X_sub = np.asarray(prep.fit_transform(build_features(train_sub, freq_counts)), dtype=np.float32)
+X_val = np.asarray(prep.transform(build_features(val_sub, freq_counts)), dtype=np.float32)
+X_test = np.asarray(prep.transform(build_features(test, freq_counts)), dtype=np.float32)
+in_dim = X_sub.shape[1]
 
-print(f"NN input shape: train={X_sub.shape}, val={X_val.shape}, test={X_test.shape}")
+# ---- Task 17: nn.Module (BN before ReLU, no BN/ReLU on output, He init, param count check) ----
+class CancelMLP(nn.Module):
+    def __init__(self, n_in):
+        super().__init__()
+        self.fc1 = nn.Linear(n_in, 64)
+        self.bn1 = nn.BatchNorm1d(64)
+        self.relu1 = nn.ReLU()
+        self.fc2 = nn.Linear(64, 32)
+        self.bn2 = nn.BatchNorm1d(32)
+        self.relu2 = nn.ReLU()
+        self.out = nn.Linear(32, 1)
+
+        for layer in (self.fc1, self.fc2, self.out):
+            nn.init.kaiming_normal_(layer.weight, nonlinearity="relu")
+            nn.init.zeros_(layer.bias)
+
+    def forward(self, x):
+        x = self.relu1(self.bn1(self.fc1(x)))
+        x = self.relu2(self.bn2(self.fc2(x)))
+        return self.out(x).squeeze(-1)
+
+model = CancelMLP(in_dim)
+formula_params = (in_dim * 64 + 64) + (2 * 64) + (64 * 32 + 32) + (2 * 32) + (32 * 1 + 1)
+actual_params = sum(p.numel() for p in model.parameters())
+assert formula_params == actual_params, f"{formula_params} != {actual_params}"
+print(f"=== TASK 17: Parameter count PASSED ===\nInput dim={in_dim} | Formula={formula_params} == numel()={actual_params}")
+
+# ---- Task 18 & 19: Weighted BCE loss, Adam, DataLoader (batch_size=256, shuffle=True) ----
+pos_weight_val = float((y_sub == 0).sum() / (y_sub == 1).sum())
+criterion = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([pos_weight_val], dtype=torch.float32))
+optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="max", factor=0.5, patience=3)
 
 train_loader = DataLoader(
     TensorDataset(torch.from_numpy(X_sub), torch.from_numpy(y_sub)),
-    batch_size=128,
+    batch_size=256,
     shuffle=True,
 )
+X_val_t = torch.from_numpy(X_val)
+y_val_t = torch.from_numpy(y_val)
 
-# ---- 2. define PyTorch tabular MLP ----
-class CancelMLP(nn.Module):
-    def __init__(self, in_dim):
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(in_dim, 64),
-            nn.BatchNorm1d(64),
-            nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(64, 32),
-            nn.BatchNorm1d(32),
-            nn.ReLU(),
-            nn.Dropout(0.2),
-            nn.Linear(32, 1),
-        )
-
-    def forward(self, x):
-        return self.net(x).squeeze(-1)
-
-model = CancelMLP(X_sub.shape[1])
-criterion = nn.BCEWithLogitsLoss()
-optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
-
-# ---- 3. training loop with early stopping on validation PR-AUC ----
+# ---- Task 20: LR scheduler, early stopping (patience=8, cap=60), save state_dict, reload check ----
 best_val_pr = -1.0
 best_epoch = 0
 best_state = copy.deepcopy(model.state_dict())
-patience = 10
 wait = 0
-history = []
-
-X_val_t = torch.from_numpy(X_val)
-y_val_t = torch.from_numpy(y_val)
+epoch_rows = []
 
 for epoch in range(1, 61):
     model.train()
@@ -115,15 +112,17 @@ for epoch in range(1, 61):
         val_loss = float(criterion(val_logits, y_val_t).item())
         val_probs = torch.sigmoid(val_logits).numpy()
 
-    val_roc = float(roc_auc_score(y_val, val_probs))
     val_pr = float(average_precision_score(y_val, val_probs))
-    history.append({
+    cur_lr = float(optimizer.param_groups[0]["lr"])
+    epoch_rows.append({
         "epoch": epoch,
         "train_loss": round(train_loss, 4),
         "val_loss": round(val_loss, 4),
-        "val_roc_auc": round(val_roc, 4),
         "val_pr_auc": round(val_pr, 4),
+        "lr": cur_lr,
     })
+
+    scheduler.step(val_pr)
 
     if val_pr > best_val_pr:
         best_val_pr = val_pr
@@ -132,120 +131,89 @@ for epoch in range(1, 61):
         wait = 0
     else:
         wait += 1
+        if wait >= 8:
+            print(f"\nEarly stopping triggered at epoch {epoch} (best epoch={best_epoch}, best val PR-AUC={best_val_pr:.4f})")
+            break
 
-    if epoch == 1 or epoch % 5 == 0:
-        print(f"Epoch {epoch:2d} | train_loss={train_loss:.4f} | val_loss={val_loss:.4f} | "
-              f"val_ROC={val_roc:.4f} | val_PR={val_pr:.4f}")
+epoch_df = pd.DataFrame(epoch_rows)
+print("\n=== TASK 20: Epoch Table (Markdown) ===")
+print("| epoch | train_loss | val_loss | val_pr_auc | lr |")
+print("|---:|---:|---:|---:|---:|")
+for _, r in epoch_df.iterrows():
+    print(f"| {int(r['epoch'])} | {r['train_loss']:.4f} | {r['val_loss']:.4f} | {r['val_pr_auc']:.4f} | {r['lr']:.6g} |")
 
-    if wait >= patience:
-        print(f"Early stopping at epoch {epoch} (best epoch {best_epoch}, best val PR-AUC={best_val_pr:.4f})")
-        break
+# Save best weights ONLY via state_dict, reload into fresh model, and assert logits match < 1e-6
+mlp_path = "models/cancel_mlp.pt"
+torch.save(best_state, mlp_path)
 
-# Restore best weights
 model.load_state_dict(best_state)
 model.eval()
 with torch.no_grad():
-    val_probs = torch.sigmoid(model(X_val_t)).numpy()
+    orig_val_logits = model(X_val_t)
+    val_probs_best = torch.sigmoid(orig_val_logits).numpy()
 
-# ---- 4. threshold tuning on validation probabilities ----
-thr_rows = []
-for thr in np.arange(0.05, 0.55, 0.05):
-    preds = (val_probs >= thr).astype(int)
-    thr_rows.append({
-        "threshold": round(float(thr), 2),
-        "precision": round(float(precision_score(y_val, preds, zero_division=0)), 4),
-        "recall": round(float(recall_score(y_val, preds, zero_division=0)), 4),
-        "f1": round(float(f1_score(y_val, preds, zero_division=0)), 4),
-    })
-thr_df = pd.DataFrame(thr_rows)
-print("\nNN validation threshold sweep:")
-print(thr_df.to_string(index=False))
-
-best_thr = float(thr_df.loc[thr_df["f1"].idxmax(), "threshold"])
-print(f"\nBest NN validation F1 threshold: {best_thr:.2f}")
-
-# ---- 5. evaluate ONCE on the locked test set ----
+fresh_model = CancelMLP(in_dim)
+fresh_model.load_state_dict(torch.load(mlp_path, weights_only=True))
+fresh_model.eval()
 with torch.no_grad():
-    test_probs = torch.sigmoid(model(torch.from_numpy(X_test))).numpy()
-test_preds = (test_probs >= best_thr).astype(int)
+    reloaded_val_logits = fresh_model(X_val_t)
 
-nn_roc = round(float(roc_auc_score(y_test, test_probs)), 4)
-nn_pr = round(float(average_precision_score(y_test, test_probs)), 4)
-nn_brier = round(float(brier_score_loss(y_test, test_probs)), 4)
-nn_acc = round(float(accuracy_score(y_test, test_preds)), 4)
-nn_prec = round(float(precision_score(y_test, test_preds, zero_division=0)), 4)
-nn_rec = round(float(recall_score(y_test, test_preds, zero_division=0)), 4)
-nn_f1 = round(float(f1_score(y_test, test_preds, zero_division=0)), 4)
+max_logit_diff = float(torch.max(torch.abs(orig_val_logits - reloaded_val_logits)).item())
+assert max_logit_diff < 1e-6, f"Logit mismatch: {max_logit_diff}"
+print(f"\nCheckpoint reload assertion PASSED (max val logit diff = {max_logit_diff:.2e} < 1e-6)")
 
-print(f"\nNN Final locked test metrics (threshold={best_thr:.2f}):")
-print(f"ROC-AUC: {nn_roc} | PR-AUC: {nn_pr} | Brier: {nn_brier} | Accuracy: {nn_acc}")
-print(f"Precision: {nn_prec} | Recall: {nn_rec} | F1: {nn_f1}")
-print("\nNN Confusion matrix [[TN, FP], [FN, TP]]:")
-print(confusion_matrix(y_test, test_preds))
+# ---- Task 21: Cost-based threshold on validation set & test comparison vs Stage 2 ----
+def cost_per_1k(y_true, y_pred):
+    tn_, fp_, fn_, tp_ = confusion_matrix(y_true, y_pred).ravel()
+    return (120.0 * fn_ + 15.0 * fp_) * 1000.0 / len(y_true)
 
-# Compare against Stage 2 XGBoost champion
-with open("models/cancel_model_meta.json") as f:
-    xgb_meta = json.load(f)
+best_nn_thr, best_nn_val_cost = 0.50, np.inf
+for thr in np.round(np.arange(0.05, 0.96, 0.01), 2):
+    c = cost_per_1k(y_val, (val_probs_best >= thr).astype(int))
+    if c < best_nn_val_cost:
+        best_nn_val_cost = c
+        best_nn_thr = float(thr)
 
-comp_df = pd.DataFrame([
-    {
-        "model": "Stage 2: XGBClassifier (tuned)",
-        "threshold": xgb_meta["decision_threshold"],
-        "test_roc_auc": xgb_meta["test_roc_auc"],
-        "test_pr_auc": xgb_meta["test_pr_auc"],
-        "test_brier": xgb_meta["test_brier"],
-        "test_precision": xgb_meta["test_precision"],
-        "test_recall": xgb_meta["test_recall"],
-        "test_f1": xgb_meta["test_f1"],
-    },
-    {
-        "model": "Stage 3: PyTorch CancelMLP",
-        "threshold": best_thr,
-        "test_roc_auc": nn_roc,
-        "test_pr_auc": nn_pr,
-        "test_brier": nn_brier,
-        "test_precision": nn_prec,
-        "test_recall": nn_rec,
-        "test_f1": nn_f1,
-    },
+with torch.no_grad():
+    nn_test_probs = torch.sigmoid(fresh_model(torch.from_numpy(X_test))).numpy()
+nn_test_preds = (nn_test_probs >= best_nn_thr).astype(int)
+
+nn_test_pr = round(float(average_precision_score(y_test, nn_test_probs)), 4)
+nn_test_rec = round(float(recall_score(y_test, nn_test_preds, zero_division=0)), 4)
+nn_test_prec = round(float(precision_score(y_test, nn_test_preds, zero_division=0)), 4)
+nn_test_cost = round(float(cost_per_1k(y_test, nn_test_preds)), 2)
+
+# Load Stage 2 champion pipeline and its saved cost threshold
+stage2_pipe = joblib.load("models/cancel_pipeline.joblib")
+with open("models/cancel_threshold.json") as f:
+    s2_thr = float(json.load(f)["threshold"])
+s2_probs = stage2_pipe.predict_proba(test)[:, 1]
+s2_preds = (s2_probs >= s2_thr).astype(int)
+
+s2_pr = round(float(average_precision_score(y_test, s2_probs)), 4)
+s2_rec = round(float(recall_score(y_test, s2_preds, zero_division=0)), 4)
+s2_prec = round(float(precision_score(y_test, s2_preds, zero_division=0)), 4)
+s2_cost = round(float(cost_per_1k(y_test, s2_preds)), 2)
+
+comp = pd.DataFrame([
+    {"model": "Stage 2: XGBoost (scale_pos_weight)", "threshold": s2_thr,
+     "pr_auc": s2_pr, "recall": s2_rec, "precision": s2_prec, "cost_inr_per_1000": s2_cost},
+    {"model": "Stage 3: PyTorch CancelMLP", "threshold": best_nn_thr,
+     "pr_auc": nn_test_pr, "recall": nn_test_rec, "precision": nn_test_prec, "cost_inr_per_1000": nn_test_cost},
 ])
-comp_df.to_csv("experiments/nn_comparison.csv", index=False)
-print("\nStage 2 vs Stage 3 head-to-head (locked test set):")
-print(comp_df.to_string(index=False))
+print(f"\n=== TASK 21: Test Set Comparison (NN val-tuned threshold={best_nn_thr:.2f}) ===")
+print(comp.to_string(index=False))
 
-# ---- 6. save PyTorch weights (.pt) + preprocessor (.joblib) + verify reload ----
-pt_path = "models/cancel_nn.pt"
-prep_path = "models/cancel_nn_prep.joblib"
-
-torch.save({
-    "state_dict": best_state,
-    "input_dim": int(X_sub.shape[1]),
-    "threshold": best_thr,
-    "best_epoch": best_epoch,
-}, pt_path)
-joblib.dump({"prep": prep, "freq_counts": freq_counts}, prep_path)
-
-ckpt = torch.load(pt_path, weights_only=True)
-reloaded = CancelMLP(ckpt["input_dim"])
-reloaded.load_state_dict(ckpt["state_dict"])
-reloaded.eval()
-with torch.no_grad():
-    check_probs = torch.sigmoid(reloaded(torch.from_numpy(X_test[:5]))).numpy()
-assert np.allclose(check_probs, test_probs[:5]), "Saved PyTorch model mismatch!"
-
-nn_meta = {
-    "model": "PyTorch CancelMLP",
-    "best_epoch": best_epoch,
-    "decision_threshold": best_thr,
-    "test_roc_auc": nn_roc,
-    "test_pr_auc": nn_pr,
-    "test_brier": nn_brier,
-    "test_precision": nn_prec,
-    "test_recall": nn_rec,
-    "test_f1": nn_f1,
-    "history": history,
-}
+# Save helper metadata for Part E if needed
 with open("models/cancel_nn_meta.json", "w") as f:
-    json.dump(nn_meta, f, indent=2)
-
-print(f"\nSaved PyTorch model to {pt_path} and preprocessor to {prep_path} (reload check passed).")
+    json.dump({
+        "input_dim": in_dim,
+        "param_count": actual_params,
+        "best_epoch": best_epoch,
+        "best_val_pr_auc": round(best_val_pr, 4),
+        "nn_cost_threshold": best_nn_thr,
+        "test_pr_auc": nn_test_pr,
+        "test_recall": nn_test_rec,
+        "test_precision": nn_test_prec,
+        "test_cost_inr_per_1000": nn_test_cost,
+    }, f, indent=2)
